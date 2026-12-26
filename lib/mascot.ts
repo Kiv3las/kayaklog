@@ -14,10 +14,18 @@ const MOOD = {
   church: 'cheer',
   doctor: 'cheer',
   passport: 'cheer',
-  whosBeater: 'cheer',
+  newRecord: 'cheer',
+  goalReached: 'cheer',
+  fiveStars: 'cheer',
+  oneMore: 'tease',
+  shuttleKeys: 'wait',
+  riverCalled: 'cheer',
+  checkFlow: 'tease',
+  spiderweb: 'wait',
+  drySuit: 'calm',
   indus: 'tease',
   giveBreak: 'tease',
-  beater: 'tease',
+  roughDay: 'tease',
   doBetter: 'tease',
   remembered: 'tease',
   rockGarden: 'tease',
@@ -82,7 +90,7 @@ export function linesAbout(day: Day, past: Day[] = [], logged: Day = day): Line[
   const lines: (Line | false)[] = [
     isNew && (past.length + 1) % 50 === 0 && 'job',
     been.size > 0 && logged.rivers.some((r) => !been.has(r.country)) && 'passport',
-    breaksRecord(day, earlier) && 'whosBeater',
+    breaksRecord(day, earlier) && 'newRecord',
     startsSeason(day, earlier) && 'remembered',
     rivers.size > 2 && 'svenFlow',
     laps.some((l) => l.waterLevel === 'crecida') && 'flood',
@@ -91,7 +99,9 @@ export function linesAbout(day: Day, past: Day[] = [], logged: Day = day): Line[
     ran('V', 'VI') && 'giveBreak',
     sameRiverAgain(day, earlier) && 'sameRiver',
     laps.some((l) => l.waterLevel === 'bajo') && 'rockGarden',
-    laps.some((l) => l.stars > 0 && l.stars < 3) && 'beater',
+    laps.some((l) => l.stars > 0 && l.stars < 3) && 'roughDay',
+    laps.at(-1)?.stars === 5 && 'fiveStars',
+    rivers.size === 1 && day.rivers.reduce((n, r) => n + r.laps.length, 0) >= 3 && 'oneMore',
     ran('I', 'II') && !ran('III', 'IV', 'V', 'VI') && 'doBetter',
     'doctor',
   ];
@@ -99,7 +109,9 @@ export function linesAbout(day: Day, past: Day[] = [], logged: Day = day): Line[
 }
 
 // Las que vienen bien cualquier día: siguen saliendo mientras lo tocas.
-const ANYTIME: Line[] = ['lockIn', 'beater', 'giveBreak', 'doBetter', 'doctor'];
+const ANYTIME: Line[] = [
+  'lockIn', 'shuttleKeys', 'riverCalled', 'checkFlow', 'drySuit', 'giveBreak', 'doBetter', 'doctor',
+];
 export const andMore = (lines: Line[]): Line[] => [...new Set([...lines, ...ANYTIME])];
 
 // Lo que dice en Inicio según cuánto llevas sin remar. La primera es la que
@@ -113,9 +125,9 @@ export function linesForHome(days: Day[], today: string): Line[] {
   // Rota con la fecha: cada día abre con otra, pero durante el día es la misma.
   const turn = daysBetween('2026-01-01', today);
   const lines = rotate<Line>(
-    away >= 30 ? ['noPaddle', 'beater', 'doBetter']
-      : away >= 7 ? ['doBetter', 'beater', 'noPaddle', 'lockIn']
-        : ['lockIn', 'doctor', 'giveBreak'],
+    away >= 30 ? ['noPaddle', 'spiderweb', 'riverCalled', 'checkFlow']
+      : away >= 7 ? ['doBetter', 'spiderweb', 'noPaddle', 'lockIn', 'riverCalled']
+        : ['lockIn', 'doctor', 'shuttleKeys', 'checkFlow', 'drySuit', 'riverCalled', 'giveBreak'],
     turn,
   );
   return andMore(isSunday(today) ? ['church', ...lines] : lines);

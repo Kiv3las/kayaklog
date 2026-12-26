@@ -45,12 +45,12 @@ test('saving counts the rivers of the whole day but judges only the new run', ()
 });
 
 test('a bad day, an easy one and a normal one get their own comment', () => {
-  assert.equal(linesAbout(day(WEDNESDAY, river('Fuy', 'III', 1)))[0], 'beater');
+  assert.equal(linesAbout(day(WEDNESDAY, river('Fuy', 'III', 1)))[0], 'roughDay');
   assert.equal(linesAbout(day(WEDNESDAY, river('Fuy', 'II')))[0], 'doBetter');
   assert.equal(linesAbout(day(WEDNESDAY, river('Fuy', 'V')))[0], 'giveBreak');
   assert.deepEqual(linesAbout(day(WEDNESDAY, river('Fuy'))), ['doctor']);
   // Sin estrellas puestas no es un mal día.
-  assert.ok(!linesAbout(day(WEDNESDAY, river('Fuy', 'III', 0))).includes('beater'));
+  assert.ok(!linesAbout(day(WEDNESDAY, river('Fuy', 'III', 0))).includes('roughDay'));
 });
 
 // Lo que dice al guardar un día nuevo, sabiendo lo que ya había.
@@ -79,11 +79,11 @@ test('high and low water get their own comment, medium does not', () => {
 test('beating your record of days in a row is said the day you pass it', () => {
   const run = (...dates) => dates.map((d) => day(d, river(`Río ${d}`)));
   const record = run('2026-12-01', '2026-12-02');
-  assert.ok(!saying(day('2026-12-21', river('Fuy')), [...record, ...run('2026-12-20')]).includes('whosBeater'), 'only ties it');
-  assert.equal(saying(day('2026-12-22', river('Fuy')), [...record, ...run('2026-12-20', '2026-12-21')])[0], 'whosBeater');
-  assert.ok(!saying(day('2026-12-23', river('Fuy')), [...record, ...run('2026-12-20', '2026-12-21', '2026-12-22')]).includes('whosBeater'));
+  assert.ok(!saying(day('2026-12-21', river('Fuy')), [...record, ...run('2026-12-20')]).includes('newRecord'), 'only ties it');
+  assert.equal(saying(day('2026-12-22', river('Fuy')), [...record, ...run('2026-12-20', '2026-12-21')])[0], 'newRecord');
+  assert.ok(!saying(day('2026-12-23', river('Fuy')), [...record, ...run('2026-12-20', '2026-12-21', '2026-12-22')]).includes('newRecord'));
   // Sin una racha anterior no hay récord que romper.
-  assert.ok(!saying(day('2026-12-21', river('Fuy')), run('2026-12-20')).includes('whosBeater'));
+  assert.ok(!saying(day('2026-12-21', river('Fuy')), run('2026-12-20')).includes('newRecord'));
 });
 
 test('the first run of the season remembers how to paddle', () => {
@@ -118,6 +118,16 @@ test('the third day in a row on one river, and then every third', () => {
   assert.ok(!saying(day('2026-12-08', river('Fuy'), river('Puesco')), twice).includes('sameRiver'));
 });
 
+test('five stars and a third lap get their own lines, never on a different river', () => {
+  const fuy = river('Fuy', 'III', 5);
+  assert.equal(linesAbout(day(WEDNESDAY, fuy))[0], 'fiveStars');
+  const twice = day(WEDNESDAY, fuy, fuy);
+  const third = day(WEDNESDAY, river('Fuy'));
+  assert.ok(!linesAbout(twice).includes('oneMore'));
+  assert.equal(summarize([twice], [day(WEDNESDAY, fuy, fuy, river('Fuy'))], third).lines[0], 'oneMore');
+  assert.ok(!linesAbout(day(WEDNESDAY, fuy, fuy, river('Yeso'))).includes('oneMore'));
+});
+
 test('the order of the log does not change what he says', () => {
   const before = [day('2026-12-08', river('Fuy')), day('2026-12-01', river('Fuy')), day('2026-12-03', river('Fuy'))];
   const lines = saying(day('2026-12-10', river('Fuy')), before);
@@ -127,9 +137,9 @@ test('the order of the log does not change what he says', () => {
 test('at home he teases more the longer you stay away', () => {
   assert.ok(linesForHome([], WEDNESDAY).includes('noPaddle'));
   assert.ok(linesForHome([day('2026-10-20', river('Trancura'))], WEDNESDAY).includes('noPaddle'));
-  assert.ok(linesForHome([day('2026-12-10', river('Fuy'))], WEDNESDAY).includes('beater'));
+  assert.ok(linesForHome([day('2026-12-10', river('Fuy'))], WEDNESDAY).includes('spiderweb'));
   const yesterday = linesForHome([day('2026-12-22', river('Fuy'))], WEDNESDAY);
-  assert.ok(['lockIn', 'doctor', 'giveBreak'].includes(yesterday[0]) && !yesterday.includes('noPaddle'));
+  assert.ok(['lockIn', 'doctor', 'shuttleKeys', 'checkFlow', 'drySuit', 'riverCalled', 'giveBreak'].includes(yesterday[0]) && !yesterday.includes('noPaddle'));
 });
 
 test('at home, a day already on the river gets its own comment', () => {
@@ -139,8 +149,8 @@ test('at home, a day already on the river gets its own comment', () => {
 
 test('tapping him goes on to every phrase that suits any day, and to none that would be false', () => {
   const list = linesForHome([day(WEDNESDAY, river('Fuy'))], WEDNESDAY);
-  for (const line of ['lockIn', 'beater', 'giveBreak', 'doBetter', 'doctor']) assert.ok(list.includes(line), line);
-  for (const line of ['svenFlow', 'indus', 'church', 'noPaddle']) assert.ok(!list.includes(line), line);
+  for (const line of ['lockIn', 'riverCalled', 'checkFlow', 'shuttleKeys', 'drySuit', 'giveBreak', 'doBetter', 'doctor']) assert.ok(list.includes(line), line);
+  for (const line of ['svenFlow', 'indus', 'church', 'noPaddle', 'fiveStars', 'roughDay', 'oneMore', 'spiderweb', 'goalReached']) assert.ok(!list.includes(line), line);
 });
 
 test('on Sundays he invites you to church even if you have not paddled', () => {

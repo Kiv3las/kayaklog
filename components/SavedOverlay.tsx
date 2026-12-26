@@ -47,7 +47,7 @@ export default function SavedOverlay({ summary, date, goal, onAgain, onDone }: {
   const land = useCallback(() => setLanded(true), []);
 
   const reached = goal?.left === 0;
-  const lines = useMemo(() => (reached ? [...new Set<Line>(['whosBeater', ...summary.lines])] : summary.lines), [reached, summary.lines]);
+  const lines = useMemo(() => (reached ? [...new Set<Line>(['goalReached', ...summary.lines])] : summary.lines), [reached, summary.lines]);
   // En una pantalla chica no caben las dos cosas: gana el logro nuevo.
   const yearGoal = goal && (reached || !compact || summary.unlocked.length === 0) ? goal : null;
 
