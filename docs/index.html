@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>KayakLog — Política de Privacidad</title>
   <meta name="description" content="Política de privacidad de la aplicación KayakLog.">
+  <meta name="referrer" content="no-referrer">
   <style>
     :root {
       --primary: #0a5dd1;
       --primary-light: #3eb1ff;
+      --link: #0a5dd1;
       --text: #1c1c1e;
       --text-secondary: #4a4a4a;
       --text-muted: #8e8e93;
@@ -18,6 +20,7 @@
     }
     @media (prefers-color-scheme: dark) {
       :root {
+        --link: #3eb1ff;
         --text: #f5f5f7;
         --text-secondary: #d1d1d6;
         --text-muted: #98989d;
@@ -72,7 +75,7 @@
       margin: 24px 0;
     }
     .lang-switch a {
-      color: var(--primary);
+      color: var(--link);
       text-decoration: none;
       font-size: 14px;
       font-weight: 600;
@@ -126,7 +129,7 @@
       text-align: center;
       margin-top: 24px;
     }
-    a { color: var(--primary); }
+    a { color: var(--link); }
     footer {
       text-align: center;
       margin-top: 40px;
@@ -144,6 +147,14 @@
   </style>
 </head>
 <body>
+  <script>
+    function show(english) {
+      document.body.classList.toggle('show-en', english);
+      document.documentElement.lang = english ? 'en' : 'es';
+    }
+    // La app la abre con ?lang=; si no, en el idioma del navegador.
+    show(!(new URLSearchParams(location.search).get('lang') || navigator.language || 'es').startsWith('es'));
+  </script>
   <div class="container">
 
     <header>
@@ -161,7 +172,7 @@
     </header>
 
     <div class="lang-switch">
-      <a href="#" onclick="document.body.classList.toggle('show-en'); return false;">Español / English</a>
+      <a href="#" onclick="show(!document.body.classList.contains('show-en')); return false;">Español / English</a>
     </div>
 
     <!-- ─────────── ESPAÑOL ─────────── -->
@@ -170,7 +181,7 @@
       <section class="card">
         <h2>Resumen</h2>
         <p>KayakLog es una aplicación móvil personal para registrar salidas de kayak: días, ríos, vueltas, tiempos, dificultad, valoración y notas. Esta política explica qué datos recolectamos, por qué, y cómo los protegemos.</p>
-        <p><strong>En corto</strong>: solo guardamos lo necesario para que la app funcione (tu cuenta y tus registros). No vendemos datos, no usamos analytics de terceros, no rastreamos tu ubicación en segundo plano, y nunca compartimos tu información con anunciantes.</p>
+        <p><strong>En corto</strong>: solo guardamos lo necesario para que la app funcione (tu cuenta, tus registros, tu meta y los avisos que pongas). No vendemos datos, no usamos analytics de terceros, no rastreamos tu ubicación en segundo plano, y nunca compartimos tu información con anunciantes.</p>
       </section>
 
       <section class="card" id="responsable">
@@ -192,19 +203,28 @@
         <h3>2.2 Registros de remadas</h3>
         <ul>
           <li>Fecha, nombre del río, país.</li>
-          <li>Por cada vuelta (lap): kilómetros, horas y minutos, dificultad (I–VI), sección, valoración (estrellas), notas.</li>
+          <li>Por cada vuelta (lap): kilómetros, horas y minutos, dificultad (I–VI), sección, nivel y caudal del río, valoración (estrellas), notas.</li>
           <li><strong>Coordenadas GPS</strong> de los puntos de inicio y final (put-in / take-out), <em>solo si tú las marcas manualmente en el mapa de la app</em>.</li>
         </ul>
 
         <h3>2.3 Preferencias</h3>
         <ul>
           <li>Hora del recordatorio diario, si lo activas.</li>
-          <li>Idioma e modo de apariencia (claro/oscuro/automático).</li>
+          <li><strong>Meta de días</strong> de cada año, si pones una. Se guarda en tu cuenta, para que la veas en todos tus teléfonos.</li>
+          <li>Idioma, modo de apariencia (claro/oscuro/automático) y ríos favoritos. Quedan solo en tu teléfono.</li>
         </ul>
 
-        <h3>2.4 Lo que NO recolectamos</h3>
+        <h3>2.4 Avisos de caudal</h3>
+        <p>Solo si pides que te avisemos cuando un río llegue a cierto nivel:</p>
         <ul>
-          <li>No recolectamos tu ubicación en segundo plano. La app solo consulta tu posición cuando tocas "centrar en mi ubicación" en el selector de mapa.</li>
+          <li>El río, el nivel que elegiste y si quieres el aviso cuando suba o cuando baje.</li>
+          <li>Un <strong>identificador de notificaciones</strong> de tu teléfono, su idioma y su zona horaria, para que el aviso llegue a ese teléfono, en tu idioma y con tu hora.</li>
+        </ul>
+        <p>Al quitar un aviso, lo borramos del servidor. Al cerrar sesión, ese teléfono deja de recibirlos.</p>
+
+        <h3>2.5 Lo que NO recolectamos</h3>
+        <ul>
+          <li>No recolectamos tu ubicación. Si lo permites, la app usa tu posición mientras eliges un punto en el mapa, para mostrarte dónde estás. No la guarda ni nos la envía.</li>
           <li>No recolectamos identificadores publicitarios (IDFA), no integramos SDK de analítica, ni rastreadores de terceros.</li>
           <li>No accedemos a tus fotos, contactos, calendario, micrófono o cámara.</li>
         </ul>
@@ -216,8 +236,9 @@
           <li><strong>Funcionar como bitácora</strong>: guardar y mostrar tus salidas, estadísticas, gráficos y mapa.</li>
           <li><strong>Sincronizar entre dispositivos</strong>: si entras con la misma cuenta en otro teléfono, ves tus mismos registros.</li>
           <li><strong>Recordatorio diario</strong>: una notificación local (no enviada desde un servidor) para que registres si saliste a remar.</li>
+          <li><strong>Avisos de caudal</strong>: si pones uno, nuestro servidor revisa ese río cada hora y te manda una notificación cuando llega al nivel que elegiste.</li>
         </ul>
-        <p>No usamos tus datos para perfilado, marketing, ni los entregamos a terceros.</p>
+        <p>No usamos tus datos para perfilado ni marketing, y no los vendemos. Fuera de nosotros solo los ven los proveedores de la sección 5, y solo lo necesario para dar su servicio.</p>
       </section>
 
       <section class="card" id="dónde">
@@ -235,14 +256,16 @@
         <p>Para hacer funcionar la app dependemos de los siguientes proveedores. Solo pueden ver lo necesario para entregar su servicio:</p>
         <ul>
           <li><strong>Supabase, Inc.</strong> — alojamiento de base de datos y autenticación. <a href="https://supabase.com/privacy" target="_blank" rel="noopener">Política de privacidad de Supabase</a>.</li>
-          <li><strong>Apple</strong> y <strong>Google</strong> — distribución de la app y servicios del sistema operativo (almacenamiento seguro de sesión, notificaciones locales, mapas).</li>
+          <li><strong>Apple</strong> y <strong>Google</strong> — distribución de la app y servicios del sistema operativo (almacenamiento seguro de sesión, notificaciones, mapas y búsqueda de lugares).</li>
+          <li><strong>Expo</strong> (650 Industries, Inc.) — entrega los avisos de caudal. Recibe el identificador de notificaciones de tu teléfono y el texto del aviso. <a href="https://expo.dev/privacy" target="_blank" rel="noopener">Política de privacidad de Expo</a>.</li>
         </ul>
+        <p><strong>Caudales de otros países</strong>: la app se los pide directamente a la red oficial de cada país (por ejemplo, el USGS en Estados Unidos). Esa red ve qué estación consultas y la dirección IP de tu conexión, como cualquier sitio web que visitas, pero no tu cuenta ni tus registros. Los de Chile y Noruega pasan por nuestro servidor.</p>
         <p>No hay servicios de terceros para analítica, publicidad, ni perfilado.</p>
       </section>
 
       <section class="card" id="retencion">
         <h2>6. Cuánto tiempo guardamos tus datos</h2>
-        <p>Mientras tu cuenta esté activa, conservamos tus registros para que sigan disponibles. Si solicitas la eliminación de tu cuenta (ver sección 7), borramos todos tus datos del servidor en un plazo máximo de 30 días.</p>
+        <p>Mientras tu cuenta esté activa, conservamos tus registros para que sigan disponibles. Si eliminas tu cuenta desde la app, borramos todos tus datos del servidor en ese momento. Si nos lo pides por correo (ver sección 7), en un plazo máximo de 30 días.</p>
         <p>Los backups operativos de Supabase pueden contener tu información hasta 7–14 días después de la eliminación, luego del cual son sobreescritos.</p>
       </section>
 
@@ -252,7 +275,8 @@
         <ul>
           <li><strong>Acceso</strong>: ver todos tus datos directamente en la app.</li>
           <li><strong>Rectificación</strong>: editar o eliminar registros individuales desde la pantalla de Registro.</li>
-          <li><strong>Eliminación de cuenta</strong>: escribe a <a href="mailto:kilian@ivelic.cl?subject=Eliminar%20cuenta%20KayakLog">kilian@ivelic.cl</a> con el asunto "Eliminar cuenta KayakLog" desde el correo de la cuenta. Procesamos la eliminación en máximo 30 días.</li>
+          <li><strong>Eliminación de cuenta</strong>: en la app, desde Ajustes → Eliminar cuenta. También puedes escribir a <a href="mailto:kilian@ivelic.cl?subject=Eliminar%20cuenta%20KayakLog">kilian@ivelic.cl</a> con el asunto "Eliminar cuenta KayakLog" desde el correo de la cuenta; en ese caso la procesamos en máximo 30 días.</li>
+          <li><strong>Quitar tus avisos de caudal</strong>: desde el río en que los pusiste. También puedes apagar las notificaciones en los ajustes del teléfono.</li>
           <li><strong>Portabilidad</strong>: puedes pedir un export de tus datos en formato JSON al mismo correo.</li>
           <li><strong>Cerrar sesión</strong> en cualquier momento desde Ajustes → Cerrar sesión.</li>
         </ul>
@@ -279,7 +303,7 @@
         <p>Si actualizamos esta política, cambiaremos la fecha "Última actualización" abajo. Los cambios importantes los anunciaremos dentro de la app.</p>
       </section>
 
-      <p class="meta">Última actualización: 27 de mayo de 2026</p>
+      <p class="meta">Última actualización: 26 de diciembre de 2026</p>
     </div>
 
     <!-- ─────────── ENGLISH ─────────── -->
@@ -288,7 +312,7 @@
       <section class="card">
         <h2>Summary</h2>
         <p>KayakLog is a personal mobile app for logging kayak outings: days, rivers, laps, time, difficulty, ratings, and notes. This policy explains what data we collect, why, and how we protect it.</p>
-        <p><strong>In short</strong>: we only store what's needed for the app to work (your account and your logs). We don't sell data, don't use third-party analytics, don't track your location in the background, and never share your information with advertisers.</p>
+        <p><strong>In short</strong>: we only store what's needed for the app to work (your account, your logs, your goal and the alerts you set). We don't sell data, don't use third-party analytics, don't track your location in the background, and never share your information with advertisers.</p>
       </section>
 
       <section class="card">
@@ -310,19 +334,28 @@
         <h3>2.2 Paddle logs</h3>
         <ul>
           <li>Date, river name, country.</li>
-          <li>Per lap: kilometers, hours and minutes, difficulty (I–VI), section, star rating, notes.</li>
+          <li>Per lap: kilometers, hours and minutes, difficulty (I–VI), section, river level and flow, star rating, notes.</li>
           <li><strong>GPS coordinates</strong> for put-in and take-out points, <em>only when you manually mark them on the in-app map</em>.</li>
         </ul>
 
         <h3>2.3 Preferences</h3>
         <ul>
           <li>Daily reminder time, if you enable it.</li>
-          <li>Language and appearance mode (light/dark/auto).</li>
+          <li>Your <strong>goal of days</strong> for each year, if you set one. It is kept in your account so you see it on all your phones.</li>
+          <li>Language, appearance mode (light/dark/auto) and favorite rivers. These stay on your phone.</li>
         </ul>
 
-        <h3>2.4 What we do NOT collect</h3>
+        <h3>2.4 Flow alerts</h3>
+        <p>Only if you ask us to alert you when a river reaches a certain level:</p>
         <ul>
-          <li>We do not collect your location in the background. The app only reads your position when you tap "center on my location" in the map picker.</li>
+          <li>The river, the level you chose and whether you want the alert when it rises or when it drops.</li>
+          <li>A <strong>notification identifier</strong> for your phone, its language and its time zone, so the alert reaches that phone, in your language and with your local time.</li>
+        </ul>
+        <p>When you remove an alert, we delete it from the server. When you sign out, that phone stops receiving them.</p>
+
+        <h3>2.5 What we do NOT collect</h3>
+        <ul>
+          <li>We do not collect your location. If you allow it, the app uses your position while you pick a point on the map, to show you where you are. It is not stored or sent to us.</li>
           <li>We do not collect advertising identifiers (IDFA), and integrate no third-party analytics or trackers.</li>
           <li>We do not access your photos, contacts, calendar, microphone, or camera.</li>
         </ul>
@@ -334,8 +367,9 @@
           <li><strong>Logbook functionality</strong>: save and display your trips, stats, charts, and map.</li>
           <li><strong>Cross-device sync</strong>: if you sign in with the same account on another phone, you see the same records.</li>
           <li><strong>Daily reminder</strong>: a local notification (not server-pushed) prompting you to log if you paddled today.</li>
+          <li><strong>Flow alerts</strong>: if you set one, our server checks that river every hour and sends you a notification when it reaches the level you chose.</li>
         </ul>
-        <p>We don't use your data for profiling, marketing, or share it with third parties.</p>
+        <p>We don't use your data for profiling or marketing, and we don't sell it. Besides us, only the providers in section 5 see it, and only what they need to deliver their service.</p>
       </section>
 
       <section class="card">
@@ -353,14 +387,16 @@
         <p>To operate the app we rely on the following providers. They only see what's needed to deliver their service:</p>
         <ul>
           <li><strong>Supabase, Inc.</strong> — database and authentication hosting. <a href="https://supabase.com/privacy" target="_blank" rel="noopener">Supabase privacy policy</a>.</li>
-          <li><strong>Apple</strong> and <strong>Google</strong> — app distribution and OS services (secure session storage, local notifications, maps).</li>
+          <li><strong>Apple</strong> and <strong>Google</strong> — app distribution and OS services (secure session storage, notifications, maps and place search).</li>
+          <li><strong>Expo</strong> (650 Industries, Inc.) — delivers the flow alerts. It receives your phone's notification identifier and the text of the alert. <a href="https://expo.dev/privacy" target="_blank" rel="noopener">Expo privacy policy</a>.</li>
         </ul>
+        <p><strong>River flows in other countries</strong>: the app asks each country's official network directly (for example, the USGS in the United States). That network sees which station you look up and your connection's IP address, like any website you visit, but not your account or your logs. Flows for Chile and Norway go through our server.</p>
         <p>No third-party analytics, advertising, or profiling services are used.</p>
       </section>
 
       <section class="card">
         <h2>6. Data retention</h2>
-        <p>While your account is active, we keep your records so they stay available. If you request account deletion (see section 7), we delete all your server-side data within a maximum of 30 days.</p>
+        <p>While your account is active, we keep your records so they stay available. If you delete your account in the app, we delete all your server-side data right then. If you ask us by email (see section 7), within a maximum of 30 days.</p>
         <p>Supabase operational backups may retain your information for 7–14 days after deletion, after which they are overwritten.</p>
       </section>
 
@@ -370,7 +406,8 @@
         <ul>
           <li><strong>Access</strong>: view all your data directly in the app.</li>
           <li><strong>Rectification</strong>: edit or delete individual entries from the Log screen.</li>
-          <li><strong>Account deletion</strong>: email <a href="mailto:kilian@ivelic.cl?subject=Delete%20KayakLog%20account">kilian@ivelic.cl</a> with the subject "Delete KayakLog account" from your account's email. We process deletion within 30 days.</li>
+          <li><strong>Account deletion</strong>: in the app, from Settings → Delete account. You can also email <a href="mailto:kilian@ivelic.cl?subject=Delete%20KayakLog%20account">kilian@ivelic.cl</a> with the subject "Delete KayakLog account" from your account's email; in that case we process it within 30 days.</li>
+          <li><strong>Removing your flow alerts</strong>: from the river where you set them. You can also turn off notifications in your phone's settings.</li>
           <li><strong>Portability</strong>: you can request a JSON export of your data at the same address.</li>
           <li><strong>Sign out</strong> at any time from Settings → Sign out.</li>
         </ul>
@@ -397,7 +434,7 @@
         <p>If we update this policy we'll change the "Last updated" date below. Significant changes will be announced inside the app.</p>
       </section>
 
-      <p class="meta">Last updated: May 27, 2026</p>
+      <p class="meta">Last updated: December 26, 2026</p>
     </div>
 
     <footer>

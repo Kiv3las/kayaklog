@@ -21,6 +21,8 @@ interface Props {
   // Other sections' pins, shown faded and non-editable for context so the
   // user can place this section's put-in/take-out relative to them.
   referencePins?: { label: string; start?: LatLng; end?: LatLng }[];
+  // Dónde partir si todavía no hay puntos: la estación de caudal del río.
+  around?: LatLng;
   onConfirm: (start?: LatLng, end?: LatLng) => void;
   onCancel: () => void;
 }
@@ -116,7 +118,7 @@ function makeStyles(c: Colors) {
   });
 }
 
-export default function MapPicker({ visible, riverName, initialStart, initialEnd, referencePins, onConfirm, onCancel }: Props) {
+export default function MapPicker({ visible, riverName, initialStart, initialEnd, referencePins, around, onConfirm, onCancel }: Props) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -193,7 +195,7 @@ export default function MapPicker({ visible, riverName, initialStart, initialEnd
 
   // Center on this section's pin, or fall back to a neighboring section's pin
   // so its context is in view when starting a fresh section.
-  const refAnchor = referencePins?.map((r) => r.start ?? r.end).find(Boolean);
+  const refAnchor = referencePins?.map((r) => r.start ?? r.end).find(Boolean) ?? around;
   const initialRegion: Region = initialStart
     ? { latitude: initialStart.lat, longitude: initialStart.lng, latitudeDelta: 0.15, longitudeDelta: 0.15 }
     : refAnchor

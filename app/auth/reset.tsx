@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useContext, useEffect, useState, useMemo } from 'react';
 import {
   View, Text, StyleSheet, TextInput, TouchableOpacity,
   KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Alert,
@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../lib/themeContext';
 import type { Colors } from '../../constants/theme';
-import { supabase } from '../../lib/supabase';
+import { RecoveryContext } from '../../lib/recovery';
 import { spacing, radius } from '../../constants/theme';
 
 function makeStyles(c: Colors) {
@@ -53,66 +53,36 @@ export default function ResetScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
+  const recovery = useContext(RecoveryContext);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const canSubmit = password.length >= 6 && confirm.length >= 6 && !loading;
+  useEffect(() => {
+    setPassword('');
+    setConfirm('');
+    setError('');
+  }, [recovery]);
+
+  const canSubmit = !!recovery && password.length >= 6 && confirm.length >= 6 && !loading;
 
   async function handleSubmit() {
+    if (!recovery || loading) return;
     if (password.length < 6) { setError(t('auth.passwordTooShort')); return; }
     if (password !== confirm) { setError(t('auth.passwordsDontMatch')); return; }
     setError('');
     setLoading(true);
-    const t0 = Date.now();
     try {
-      // Bypass supabase-js for the actual update. The client's wrapper does
-      // a session-check + sometimes a token-refresh roundtrip first, which
-      // on recovery sessions over flaky networks easily piles up to >15s.
-      // A raw PUT against /auth/v1/user with the existing access token is
-      // a single request and lets us use AbortController for a hard timeout.
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData.session?.access_token;
-      if (!accessToken) {
-        setError(t('auth.resetExpired'));
+      if (!await recovery.changePassword(password)) {
+        setError(t('auth.resetFailed'));
         return;
       }
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
-      let response: Response;
-      try {
-        response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/auth/v1/user`, {
-          method: 'PUT',
-          headers: {
-            'apikey': process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '',
-            'Authorization': `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ password }),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeoutId);
-      }
-      if (__DEV__) console.log(`[reset] PUT /auth/v1/user → ${response.status} in ${Date.now() - t0}ms`);
-
-      if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}));
-        setError(errBody.msg || errBody.message || `HTTP ${response.status}`);
-        return;
-      }
-
-      // Sign out the recovery session — best effort, the password is
-      // already updated server-side so don't block the success path on it.
-      try { await supabase.auth.signOut(); } catch { /* ignore */ }
       Alert.alert(t('auth.resetSuccess'), t('auth.resetSuccessDetail'), [
-        { text: 'OK', onPress: () => router.replace('/auth/login' as any) },
+        { text: 'OK', onPress: () => router.replace('/auth/login') },
       ]);
-    } catch (err: any) {
-      if (err?.name === 'AbortError') setError(t('auth.timeoutError'));
-      else setError(err?.message ?? t('auth.timeoutError'));
+    } catch {
+      setError(t('auth.timeoutError'));
     } finally {
       setLoading(false);
     }
@@ -127,50 +97,57 @@ export default function ResetScreen() {
       >
         <Text style={styles.emoji}>🔑</Text>
         <Text style={styles.title}>{t('auth.resetTitle')}</Text>
-        <Text style={styles.subtitle}>{t('auth.resetSubtitle')}</Text>
+        <Text style={styles.subtitle}>{recovery?.email ?? t('auth.resetSubtitle')}</Text>
 
-        <View style={styles.form}>
-          <TextInput
-            style={styles.input}
-            placeholder={t('auth.newPassword')}
-            placeholderTextColor={colors.textTertiary}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="next"
-          />
-          <TextInput
-            style={styles.input}
-            placeholder={t('auth.confirmPassword')}
-            placeholderTextColor={colors.textTertiary}
-            value={confirm}
-            onChangeText={setConfirm}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="done"
-            onSubmitEditing={handleSubmit}
-          />
+        {recovery === undefined && <ActivityIndicator />}
+        {recovery === null && <Text style={styles.msgText}>{t('auth.resetExpired')}</Text>}
+        {recovery && (
+          <View style={styles.form}>
+            <TextInput
+              style={styles.input}
+              placeholder={t('auth.newPassword')}
+              placeholderTextColor={colors.textTertiary}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="next"
+            />
+            <TextInput
+              style={styles.input}
+              placeholder={t('auth.confirmPassword')}
+              placeholderTextColor={colors.textTertiary}
+              value={confirm}
+              onChangeText={setConfirm}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={handleSubmit}
+            />
 
-          {error ? (
-            <View style={styles.msgBox}>
-              <Text style={styles.msgText}>{error}</Text>
-            </View>
-          ) : null}
+            {error ? (
+              <View style={styles.msgBox}>
+                <Text style={styles.msgText}>{error}</Text>
+              </View>
+            ) : null}
 
-          <TouchableOpacity
-            style={[styles.btn, !canSubmit && styles.btnDisabled]}
-            onPress={handleSubmit}
-            disabled={!canSubmit}
-            activeOpacity={0.85}
-          >
-            {loading ? <ActivityIndicator color="#fff" /> : (
-              <Text style={styles.btnText}>{t('auth.updatePassword')}</Text>
-            )}
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={[styles.btn, !canSubmit && styles.btnDisabled]}
+              onPress={handleSubmit}
+              disabled={!canSubmit}
+              activeOpacity={0.85}
+            >
+              {loading ? <ActivityIndicator color="#fff" /> : (
+                <Text style={styles.btnText}>{t('auth.updatePassword')}</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
+        <TouchableOpacity onPress={() => router.replace('/auth/login')} style={{ padding: 16 }}>
+          <Text style={{ color: colors.textPrimary }}>{t('add.cancel')}</Text>
+        </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
   );

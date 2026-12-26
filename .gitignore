@@ -49,3 +49,9 @@ AuthKey_*.p8
 # Supabase CLI
 supabase/.temp/
 supabase/.branches/
+
+# Borradores personales: este repo es público
+borradores/
+/docs/consulta-dga-caudales.txt
+/docs/formulario-bna-caudales-2026-11-30.xls
+/docs/solicitud-transparencia-dga-caudales.txt

@@ -15,6 +15,7 @@
 // Se ejecuta dos veces al día vía pg_cron (ver supabase/river_flows.sql). Son
 // 2 peticiones a Open-Meteo por corrida (todas las estaciones en una).
 
+import { rejectNonCron } from '../_shared/cron.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
@@ -69,7 +70,9 @@ function byDay(resp: DailyResponse, variable: string): Map<string, number> {
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-Deno.serve(async (_req) => {
+Deno.serve(async (req) => {
+  const rejected = rejectNonCron(req);
+  if (rejected) return rejected;
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,

@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useMemo } from 'react';
-import { View, Text, StyleSheet, Animated } from 'react-native';
+import React, { useEffect, useMemo } from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '../lib/themeContext';
 import type { Colors } from '../constants/theme';
@@ -41,19 +42,14 @@ export default function StreakWidget({ days }: Props) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { current, longest, remoHoy } = computeStreaks(days);
   const active = current > 1;
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useSharedValue(1);
+  const pulse = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
   useEffect(() => {
     if (!active) return;
-    const pulse = Animated.loop(
-      Animated.sequence([
-        Animated.timing(scale, { toValue: 1.15, duration: 600, useNativeDriver: true }),
-        Animated.timing(scale, { toValue: 1, duration: 600, useNativeDriver: true }),
-      ])
-    );
-    pulse.start();
-    return () => pulse.stop();
-  }, [active]);
+    scale.value = withRepeat(withSequence(withTiming(1.15, { duration: 600 }), withTiming(1, { duration: 600 })), -1);
+    return () => { cancelAnimation(scale); scale.value = 1; };
+  }, [active, scale]);
 
   const activeDates = new Set(days.map((d) => d.date));
   const monday = mondayOf(parseDateISO(todayISO()));
@@ -66,7 +62,7 @@ export default function StreakWidget({ days }: Props) {
     <View style={cardStyle}>
       <View style={styles.header}>
         <View style={styles.streakRow}>
-          <Animated.Text style={[styles.flame, { transform: [{ scale }] }]}>🔥</Animated.Text>
+          <Animated.Text style={[styles.flame, pulse]}>🔥</Animated.Text>
           <View>
             <Text style={[styles.streakNum, !active && styles.streakNumNeutral]}>
               {t('streak.counter', { count: current })}

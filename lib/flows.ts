@@ -40,7 +40,8 @@ export interface StationCurrent {
   latest: FlowReading | null;
   // Lectura ~24 h antes de la última, para calcular tendencia.
   dayAgo: FlowReading | null;
-  // Serie de las últimas ~26 h (ascendente), para sparklines.
+  // Serie de las últimas ~26 h (ascendente), para sparklines. Si la fuente
+  // dejó de transmitir, contiene solo la última lectura conocida.
   series: FlowReading[];
 }
 
@@ -179,8 +180,8 @@ async function fetchBoardRpc(): Promise<StationCurrent[]> {
   });
 }
 
-// Deriva última lectura y lectura de ~24 h atrás desde la serie de 26 h.
-function buildCurrent(station: FlowStation, series: FlowReading[]): StationCurrent {
+// Deriva última lectura y lectura de ~24 h atrás desde la serie del tablero.
+export function buildCurrent(station: FlowStation, series: FlowReading[]): StationCurrent {
   const latest = series.length > 0 ? series[series.length - 1] : null;
   let dayAgo: FlowReading | null = null;
   if (latest) {
@@ -222,7 +223,24 @@ async function fetchStationsWithLatestRemote(): Promise<StationCurrent[]> {
     byStation.set(r.station_code, list);
   }
 
-  return (stations ?? []).map((row) => buildCurrent(toStation(row), byStation.get(row.code) ?? []));
+  return Promise.all((stations ?? []).map(async (row) => {
+    let series = byStation.get(row.code) ?? [];
+    // Mismo contrato que flow_board: un corte de la DGA no borra la última
+    // lectura. Se conserva su timestamp real para mostrar la antigüedad.
+    if (series.length === 0) series = await fetchLastStationReading(row.code);
+    return buildCurrent(toStation(row), series);
+  }));
+}
+
+async function fetchLastStationReading(code: string): Promise<FlowReading[]> {
+  const { data, error } = await withTimeout(supabase
+    .from('flow_readings')
+    .select('ts, flow, is_sample')
+    .eq('station_code', code)
+    .order('ts', { ascending: false })
+    .limit(1));
+  if (error) throw error;
+  return (data ?? []).map((r) => ({ ts: r.ts, flow: Number(r.flow), isSample: r.is_sample }));
 }
 
 export async function fetchStation(code: string): Promise<FlowStation | null> {
@@ -278,7 +296,7 @@ export interface FlowForecastDay {
 
 export interface StationDetail {
   station: FlowStation;
-  hourly: FlowReading[];          // últimos 7 días, ascendente
+  hourly: FlowReading[];          // últimos 7 días o última lectura conocida, ascendente
   daily: FlowDaily[];             // todo el historial, un punto por día
   forecast: FlowForecastDay[];    // de hoy en adelante
   forecastIssuedAt: string | null;
@@ -368,6 +386,10 @@ export async function loadCachedDetail(code: string): Promise<StationDetail | nu
 // local; null si no hay (antes de que existiera el colector, o la estación
 // no transmitió).
 export async function fetchDayFlow(code: string, dateISO: string): Promise<number | null> {
+  // Sin sesión lista, RLS filtra todo y la respuesta llega vacía con un 200: se
+  // confundiría con "ese día no hay dato".
+  const { data: auth } = await withTimeout(supabase.auth.getSession());
+  if (!auth.session) throw new Error('Caudales: sesión no lista');
   const [y, m, d] = dateISO.split('-').map(Number);
   const { data, error } = await withTimeout(supabase
     .from('flow_readings')
@@ -389,20 +411,23 @@ export interface Paddle {
   flow?: number;         // caudal anotado en el lap, si lo hay
 }
 
-// Laps del registro personal cuyo río corresponde a esta estación. Usa el
-// mismo emparejamiento que la tarjeta "Caudal ahora" del río (solo Chile:
-// las estaciones son de la DGA), contra el catálogo completo para respetar
-// la preferencia por el match exacto.
+// Laps del registro personal cuyo río corresponde a esta estación. Manda la
+// estación elegida al registrar; si no hay, usa el mismo emparejamiento por
+// nombre que la tarjeta "Caudal ahora" del río (solo Chile: las estaciones son
+// de la DGA), contra el catálogo completo para respetar el match exacto.
 export function paddlesForStation(days: Day[], items: StationCurrent[], code: string): Paddle[] {
   const matchCache = new Map<string, string | null>();
   const out: Paddle[] = [];
   for (const day of days) {
     for (const river of day.rivers) {
-      if (river.country !== 'CL') continue;
-      if (!matchCache.has(river.name)) {
-        matchCache.set(river.name, matchStationForRiver(items, river.name)?.station.code ?? null);
+      let station = river.station ?? null;
+      if (!station && river.country === 'CL') {
+        if (!matchCache.has(river.name)) {
+          matchCache.set(river.name, matchStationForRiver(items, river.name)?.station.code ?? null);
+        }
+        station = matchCache.get(river.name) ?? null;
       }
-      if (matchCache.get(river.name) !== code) continue;
+      if (station !== code) continue;
       for (const lap of river.laps) {
         out.push({ date: day.date, section: lap.section || undefined, stars: lap.stars, flow: lap.flow });
       }
@@ -420,5 +445,6 @@ export async function fetchStationHistory(code: string, days = 7): Promise<FlowR
     .gte('ts', since)
     .order('ts', { ascending: true }));
   if (error) throw error;
+  if (!data?.length) return fetchLastStationReading(code);
   return (data ?? []).map((r) => ({ ts: r.ts, flow: Number(r.flow), isSample: r.is_sample }));
 }

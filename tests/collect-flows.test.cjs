@@ -103,6 +103,7 @@ function collector({
     },
   };
   const imports = {
+    '../_shared/cron.ts': { rejectNonCron: () => null },
     'https://esm.sh/@supabase/supabase-js@2': { createClient: () => client },
     './caudal.ts': { fetchCaudalReadings: caudal },
     './chilewaterlevels.ts': { fetchChileWaterLevelsReadings: cwl },

@@ -1,37 +1,42 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, Dimensions, RefreshControl,
+  View, Text, StyleSheet, ScrollView, Dimensions, RefreshControl,
 } from 'react-native';
 import ConfettiCannon from 'react-native-confetti-cannon';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useApp } from '../../lib/AppContext';
 import { useTheme } from '../../lib/themeContext';
 import type { Colors } from '../../constants/theme';
 import { computeStreaks } from '../../lib/streak';
-import { computeAchievements, computeTotals } from '../../lib/achievements';
-import { statsForDays, formatTime } from '../../lib/stats';
-import { formatDisplayDate, todayISO } from '../../lib/dates';
+import { computeAchievements } from '../../lib/achievements';
+import { formatDisplayDate } from '../../lib/dates';
 import { countryByCode } from '../../lib/countries';
+import { openLog } from '../../lib/logIntent';
+import { linesForHome } from '../../lib/mascot';
+import { closeMascot, isAround, useMascot } from '../../lib/useMascot';
+import { useToday } from '../../lib/useToday';
 import { spacing, radius } from '../../constants/theme';
-import { shareViewAsImage } from '../../lib/share';
 import StreakWidget from '../../components/StreakWidget';
 import GearButton from '../../components/GearButton';
 import PaddleIcon from '../../components/PaddleIcon';
-import ShareCard from '../../components/ShareCard';
+import PeekingKayaker from '../../components/PeekingKayaker';
+import SeasonCard from '../../components/SeasonCard';
 import FlowsCarousel from '../../components/FlowsCarousel';
 import PressableScale from '../../components/PressableScale';
+import WaterfallLoader from '../../components/WaterfallLoader';
 
 const { width } = Dimensions.get('window');
 
 function makeStyles(c: Colors) {
   return StyleSheet.create({
     safe: { flex: 1, backgroundColor: c.bg },
-    loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg },
     scroll: { padding: spacing.md, paddingBottom: 32 },
+    // Lo último de la lista alcanza a subir por encima del kayakista.
+    scrollPastKayaker: { paddingBottom: 140 },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -41,23 +46,6 @@ function makeStyles(c: Colors) {
     greetingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     greeting: { fontSize: 22, fontWeight: '800', color: c.textPrimary },
     subtitle: { fontSize: 14, color: c.textSecondary, marginTop: 2 },
-    seasonCard: {
-      borderRadius: radius.lg,
-      padding: spacing.md,
-      marginBottom: spacing.md,
-      overflow: 'hidden',
-    },
-    seasonHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
-    seasonTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
-    shareBtn: {
-      width: 32, height: 32, borderRadius: 16,
-      alignItems: 'center', justifyContent: 'center',
-      backgroundColor: 'rgba(255,255,255,0.2)',
-    },
-    statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    statItem: { width: '30%', alignItems: 'center', paddingVertical: 10 },
-    statValue: { color: '#fff', fontSize: 18, fontWeight: '800' },
-    statLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 11, textAlign: 'center' },
     card: {
       backgroundColor: c.cardBg,
       borderRadius: radius.md,
@@ -98,25 +86,15 @@ function makeStyles(c: Colors) {
     actionsRow: { flexDirection: 'row', gap: 12 },
     actionBtn: {
       flex: 1,
-      flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
-      paddingVertical: 14,
+      gap: 4,
+      paddingVertical: 12,
+      paddingHorizontal: 6,
       borderRadius: radius.md,
     },
-    actionText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+    actionText: { color: '#fff', fontWeight: '700', fontSize: 14, textAlign: 'center' },
   });
-}
-
-function StatItem({ label, value, icon }: { label: string; value: string; icon: React.ComponentProps<typeof Ionicons>['name'] }) {
-  return (
-    <View style={{ width: '30%', alignItems: 'center', paddingVertical: 10 }}>
-      <Ionicons name={icon} size={18} color="#fff" style={{ marginBottom: 4 }} />
-      <Text style={{ color: '#fff', fontSize: 18, fontWeight: '800' }}>{value}</Text>
-      <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: 11, textAlign: 'center' }}>{label}</Text>
-    </View>
-  );
 }
 
 export default function InicioScreen() {
@@ -125,8 +103,8 @@ export default function InicioScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { days, isLoading, displayName } = useApp();
   const router = useRouter();
-  const currentYear = new Date().getFullYear();
-  const { current: streak } = useMemo(() => computeStreaks(days), [days]);
+  const today = useToday();
+  const { current: streak } = useMemo(() => computeStreaks(days), [days, today]);
   const [confettiKey, setConfettiKey] = useState(0);
   const prevStreak = useRef<number | null>(null);
 
@@ -136,12 +114,12 @@ export default function InicioScreen() {
     if (streak > 5 && prev !== streak) setConfettiKey((k) => k + 1);
   }, [streak]);
 
-  const yearDays = useMemo(() => days.filter((d) => d.date.startsWith(`${currentYear}`)), [days, currentYear]);
-  const yearStats = useMemo(() => statsForDays(yearDays), [yearDays]);
-  const seasonTotals = useMemo(() => computeTotals(yearDays), [yearDays]);
-  const ach = useMemo(() => computeAchievements(days), [days]);
+  const year = Number(today.slice(0, 4));
+  const ach = useMemo(() => computeAchievements(days, year), [days, year]);
   const lastDay = days[0];
-  const shareRef = useRef<View>(null);
+  const lines = useMemo(() => linesForHome(days, today), [days, today]);
+  const focused = useIsFocused();
+  const kayaker = isAround(useMascot(), today);
 
   // Pull-to-refresh: recarga los caudales (el resto del home es local/sync).
   const [refreshing, setRefreshing] = useState(false);
@@ -152,10 +130,10 @@ export default function InicioScreen() {
   }, []);
   const onFlowsLoaded = useCallback(() => setRefreshing(false), []);
 
-  if (isLoading) return <View style={styles.loading}><Text>{t('home.loading')}</Text></View>;
+  if (isLoading) return <View style={styles.loading}><WaterfallLoader label={t('home.loading')} /></View>;
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.safe}>
       {confettiKey > 0 && (
         <ConfettiCannon
           key={confettiKey}
@@ -166,7 +144,7 @@ export default function InicioScreen() {
         />
       )}
       <ScrollView
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[styles.scroll, kayaker && styles.scrollPastKayaker]}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
       >
@@ -176,48 +154,16 @@ export default function InicioScreen() {
               <Text style={styles.greeting}>{t('home.hello', { name: displayName })}</Text>
               <PaddleIcon size={26} color={colors.primary} />
             </View>
-            <Text style={styles.subtitle}>
-              {yearStats.days > 0
-                ? t('home.yearStats', { km: yearStats.km, days: yearStats.days })
-                : t('home.yearSubtitle')}
-            </Text>
+            <Text style={styles.subtitle}>{t('home.yearSubtitle')}</Text>
           </View>
           <GearButton />
         </View>
 
         <FlowsCarousel refreshToken={flowsToken} onLoaded={onFlowsLoaded} />
 
-        <StreakWidget days={days} />
+        <SeasonCard days={days} name={displayName} />
 
-        <Animated.View entering={FadeInDown.duration(400).delay(80)}>
-          <LinearGradient
-            colors={[colors.primary, colors.primaryDark]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.seasonCard}
-          >
-            <View style={styles.seasonHeader}>
-              <Text style={styles.seasonTitle}>{t('home.season', { year: currentYear })}</Text>
-              {yearStats.days > 0 && (
-                <TouchableOpacity
-                  style={styles.shareBtn}
-                  onPress={() => shareViewAsImage(shareRef)}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
-                  <Ionicons name="share-outline" size={20} color="#fff" />
-                </TouchableOpacity>
-              )}
-            </View>
-            <View style={styles.statsGrid}>
-              <StatItem label={t('home.km')} value={`${yearStats.km}`} icon="speedometer-outline" />
-              <StatItem label={t('home.laps')} value={`${yearStats.laps}`} icon="repeat-outline" />
-              <StatItem label={t('home.time')} value={formatTime(yearStats.timeMinutes)} icon="time-outline" />
-              <StatItem label={t('home.rivers')} value={`${yearStats.rivers}`} icon="water-outline" />
-              <StatItem label={t('home.countries')} value={`${yearStats.countries}`} icon="globe-outline" />
-              <StatItem label={t('home.days')} value={`${yearStats.days}`} icon="calendar-outline" />
-            </View>
-          </LinearGradient>
-        </Animated.View>
+        <StreakWidget days={days} />
 
         <Animated.View entering={FadeInDown.duration(400).delay(140)}>
           <PressableScale style={styles.achCard} onPress={() => router.push('/achievements' as any)}>
@@ -249,7 +195,7 @@ export default function InicioScreen() {
         )}
 
         <Animated.View entering={FadeInDown.duration(400).delay(260)} style={styles.actionsRow}>
-          <PressableScale containerStyle={{ flex: 1 }} style={[styles.actionBtn, { backgroundColor: colors.primary }]} onPress={() => router.push('/(tabs)/add')}>
+          <PressableScale containerStyle={{ flex: 1 }} style={[styles.actionBtn, { backgroundColor: colors.primary }]} onPress={() => openLog(router)}>
             <Ionicons name="add-circle-outline" size={20} color="#fff" />
             <Text style={styles.actionText}>{t('home.newDay')}</Text>
           </PressableScale>
@@ -263,19 +209,7 @@ export default function InicioScreen() {
           </PressableScale>
         </Animated.View>
       </ScrollView>
-
-      <ShareCard
-        ref={shareRef}
-        data={{
-          name: displayName,
-          year: currentYear,
-          km: seasonTotals.km,
-          days: seasonTotals.days,
-          rivers: seasonTotals.rivers,
-          streak: seasonTotals.longestStreak,
-          hardestClass: seasonTotals.hardestClass,
-        }}
-      />
-    </SafeAreaView>
+      {kayaker && <PeekingKayaker lines={lines} here={focused} onClose={() => closeMascot(today)} />}
+    </View>
   );
 }

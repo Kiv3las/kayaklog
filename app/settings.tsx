@@ -14,6 +14,11 @@ import type { AppearanceMode } from '../lib/themeContext';
 import type { Colors } from '../constants/theme';
 import { requestPermission, hasPermission, refreshNotificationSchedule } from '../lib/notifications';
 import { loadSavedLanguage, changeAppLanguage, type AppLanguage } from '../lib/i18n';
+import { setMascotOn, useMascot } from '../lib/useMascot';
+import { useFlowAlerts } from '../lib/flowAlerts';
+import { formatFlowValue } from '../lib/formatFlow';
+import { openPrivacy } from '../lib/privacy';
+import { paddledDays } from '../lib/stats';
 import { spacing, radius } from '../constants/theme';
 import NotificationBanner from '../components/NotificationBanner';
 
@@ -67,6 +72,7 @@ function makeStyles(c: Colors) {
       borderTopColor: c.border,
       marginTop: 8,
     },
+    alertRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
     timeLabel: { flex: 1, fontSize: 14, color: c.textSecondary },
     timeValue: { fontSize: 14, fontWeight: '700', color: c.primary },
     previewBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
@@ -87,6 +93,11 @@ function makeStyles(c: Colors) {
       marginLeft: 8,
     },
     saveBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+    privacyRow: {
+      flexDirection: 'row', alignItems: 'center', paddingTop: 4, paddingBottom: 12, marginBottom: 8,
+      borderBottomWidth: 1, borderBottomColor: c.border,
+    },
+    privacyText: { flex: 1, fontSize: 15, color: c.textPrimary, fontWeight: '600' },
     signOutRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4 },
     signOutText: { fontSize: 15, color: c.danger, fontWeight: '600' },
     deleteRow: {
@@ -133,7 +144,7 @@ function makeStyles(c: Colors) {
 }
 
 export default function SettingsScreen() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { colors, mode: appearanceMode, setMode: setAppearanceMode } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { settings, updateSettings, days, displayName, updateName, signOut, deleteAccount } = useApp();
@@ -144,6 +155,8 @@ export default function SettingsScreen() {
   const [savingName, setSavingName] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [language, setLanguage] = useState<AppLanguage>('auto');
+  const mascot = useMascot();
+  const { alerts } = useFlowAlerts();
 
   useEffect(() => { loadSavedLanguage().then(setLanguage); }, []);
   useEffect(() => { setNameInput(displayName === 'paddler' ? '' : displayName); }, [displayName]);
@@ -181,7 +194,7 @@ export default function SettingsScreen() {
   const timeDate = new Date();
   timeDate.setHours(h, m, 0, 0);
 
-  const totalDays = days.length;
+  const totalDays = paddledDays(days);
   const totalLaps = days.reduce((acc, d) => acc + d.rivers.reduce((a, r) => a + r.laps.length, 0), 0);
 
   async function handleLanguageChange(lang: AppLanguage) {
@@ -293,6 +306,27 @@ export default function SettingsScreen() {
           {!settings.notifEnabled && <Text style={styles.hint}>{t('settings.notifOffHint')}</Text>}
         </View>
 
+        {/* Avisos de caudal */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>{t('alerts.list')}</Text>
+          {alerts.map((alert) => (
+            <TouchableOpacity
+              key={alert.station}
+              accessibilityRole="button"
+              style={styles.alertRow}
+              onPress={() => router.replace({ pathname: '/flow-station', params: { station: alert.station } })}
+            >
+              <Ionicons name="notifications-outline" size={20} color={colors.primary} />
+              <Text style={[styles.rowText, { flex: 1 }]}>{alert.river}</Text>
+              <Text style={styles.timeValue}>
+                {t(alert.direction === 'up' ? 'alerts.upTo' : 'alerts.downTo', { flow: formatFlowValue(alert.flow, i18n.language) })}
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+            </TouchableOpacity>
+          ))}
+          <Text style={styles.hint}>{t(alerts.length > 0 ? 'alerts.rules' : 'alerts.none')}</Text>
+        </View>
+
         {/* Appearance */}
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>{t('settings.appearance')}</Text>
@@ -320,6 +354,25 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+        </View>
+
+        {/* Kayakista */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>{t('settings.kayaker')}</Text>
+          <View style={styles.row}>
+            <View style={styles.rowLabel}>
+              <Ionicons name="chatbubble-ellipses-outline" size={20} color={colors.primary} style={{ marginRight: 8 }} />
+              <Text style={styles.rowText}>{t('settings.kayakerShows')}</Text>
+            </View>
+            <Switch
+              value={!!mascot?.on}
+              onValueChange={setMascotOn}
+              trackColor={{ false: colors.border, true: colors.success }}
+              thumbColor="#fff"
+              ios_backgroundColor={colors.border}
+            />
+          </View>
+          <Text style={styles.hint}>{t('settings.kayakerHint')}</Text>
         </View>
 
         {/* Language */}
@@ -394,11 +447,19 @@ export default function SettingsScreen() {
         {/* Account */}
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>{t('settings.account')}</Text>
+          <TouchableOpacity accessibilityRole="link" style={styles.privacyRow} onPress={openPrivacy}>
+            <Ionicons name="shield-checkmark-outline" size={20} color={colors.primary} style={{ marginRight: 8 }} />
+            <Text style={styles.privacyText}>{t('settings.privacy')}</Text>
+            <Ionicons name="open-outline" size={16} color={colors.textTertiary} />
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.signOutRow}
             onPress={() => Alert.alert(t('settings.signOutTitle'), t('settings.signOutConfirm'), [
               { text: t('settings.cancelBtn'), style: 'cancel' },
-              { text: t('settings.signOutBtn'), style: 'destructive', onPress: signOut },
+              { text: t('settings.signOutBtn'), style: 'destructive', onPress: async () => {
+                if (!await signOut()) Alert.alert(t('settings.signOutFailed'), t('settings.signOutRetry'));
+              } },
             ])}
           >
             <Ionicons name="log-out-outline" size={20} color={colors.danger} style={{ marginRight: 8 }} />

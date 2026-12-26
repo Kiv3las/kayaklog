@@ -133,27 +133,9 @@ $$;
 -- ── Colector real: edge function collect-flows + cron horario ────────────────
 -- collect-flows consulta las API públicas de Caudal App y Chile Water Levels,
 -- y guarda el caudal DGA con la hora de observación de cada estación.
--- Desplegar la función ANTES de programar el cron:
---   supabase functions deploy collect-flows
---
--- IMPORTANTE al aplicar en producción: reemplazar <PROJECT_REF> y <ANON_KEY>
--- por los del proyecto de producción (la anon key es pública por diseño).
-
+-- Programar la recolección, el pronóstico y los avisos con scheduled_jobs.sql.
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
-
-select cron.schedule(
-  'collect-flows-hourly',
-  '5 * * * *',
-  $$
-  select net.http_post(
-    url := 'https://<PROJECT_REF>.supabase.co/functions/v1/collect-flows',
-    headers := '{"Authorization": "Bearer <ANON_KEY>", "Content-Type": "application/json"}'::jsonb,
-    body := '{}'::jsonb,
-    timeout_milliseconds := 150000
-  );
-  $$
-);
 
 -- ══ Caudales v2 (2026-10-20): estaciones nuevas, detalle y pronóstico ════════
 
@@ -300,20 +282,3 @@ as $$
   from public.flow_stations s
   where s.code = p_code
 $$;
-
--- ── Cron del pronóstico ─────────────────────────────────────────────────────
--- Desplegar antes: supabase functions deploy collect-forecasts
--- Mismo reemplazo de <PROJECT_REF>/<ANON_KEY> que collect-flows-hourly.
-
-select cron.schedule(
-  'collect-forecasts',
-  '20 9,21 * * *',
-  $$
-  select net.http_post(
-    url := 'https://<PROJECT_REF>.supabase.co/functions/v1/collect-forecasts',
-    headers := '{"Authorization": "Bearer <ANON_KEY>", "Content-Type": "application/json"}'::jsonb,
-    body := '{}'::jsonb,
-    timeout_milliseconds := 60000
-  );
-  $$
-);

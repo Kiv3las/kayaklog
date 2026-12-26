@@ -1,5 +1,8 @@
-import { Day, Difficulty } from './types';
+import { Day, Difficulty, River } from './types';
 import { computeStreaks } from './streak';
+import { goalCountries, progressPerGoal, RIVER_GOALS, type GoalCountry } from './riverGoals';
+import { riverKey } from './riverNames';
+import { paddledDays } from './stats';
 
 const DIFF_ORDER: Difficulty[] = ['I', 'II', 'III', 'IV', 'V', 'VI'];
 
@@ -25,9 +28,7 @@ export interface Totals {
   hardestClass: Difficulty | null;
   longestDayKm: number;
   longestLapKm: number;
-  bestMonthKm: number;
-  bestMonth: string | null; // 'YYYY-MM'
-  riverNames: string[];
+  bestMonthDays: number;
 }
 
 function round1(n: number): number {
@@ -42,13 +43,12 @@ export function computeTotals(days: Day[]): Totals {
   let hardestClassRank = 0;
   const riverSet = new Set<string>();
   const countrySet = new Set<string>();
-  const monthKm = new Map<string, number>();
   let longestDayKm = 0;
 
   for (const day of days) {
     let dayKm = 0;
     for (const river of day.rivers) {
-      riverSet.add(river.name);
+      riverSet.add(riverKey(river.name, river.country));
       countrySet.add(river.country);
       for (const lap of river.laps) {
         km += lap.km;
@@ -61,21 +61,18 @@ export function computeTotals(days: Day[]): Totals {
       }
     }
     if (dayKm > longestDayKm) longestDayKm = dayKm;
-    const month = day.date.slice(0, 7); // 'YYYY-MM'
-    monthKm.set(month, (monthKm.get(month) ?? 0) + dayKm);
   }
 
-  let bestMonth: string | null = null;
-  let bestMonthKm = 0;
-  for (const [month, total] of monthKm) {
-    if (total > bestMonthKm) { bestMonthKm = total; bestMonth = month; }
+  const perMonth = new Map<string, number>(); // 'YYYY-MM' → días remados
+  for (const date of new Set(days.map((d) => d.date))) {
+    perMonth.set(date.slice(0, 7), (perMonth.get(date.slice(0, 7)) ?? 0) + 1);
   }
 
   const { longest } = computeStreaks(days);
 
   return {
     km: round1(km),
-    days: days.length,
+    days: paddledDays(days),
     laps,
     minutes,
     rivers: riverSet.size,
@@ -85,9 +82,7 @@ export function computeTotals(days: Day[]): Totals {
     hardestClass: hardestClassRank > 0 ? DIFF_ORDER[hardestClassRank - 1] : null,
     longestDayKm: round1(longestDayKm),
     longestLapKm: round1(longestLapKm),
-    bestMonthKm: round1(bestMonthKm),
-    bestMonth,
-    riverNames: Array.from(riverSet),
+    bestMonthDays: Math.max(0, ...perMonth.values()),
   };
 }
 
@@ -104,7 +99,27 @@ export interface Achievement {
   target: number; // threshold; for 'class' a rank 3..6; for 'river' always 1
   current: number;
   unlocked: boolean;
-  name?: string; // legendary river display name (river group only)
+  // Solo en los de ríos:
+  name?: string;
+  country?: string;
+  legendary?: boolean;
+  runs?: number;
+  logged?: Pick<River, 'name' | 'country'>; // cómo lo anotaste
+}
+
+type Translate = (key: any, options?: any) => string;
+
+// La meta escrita: "50 días", "Clase V", "Fuy".
+export function achievementLabel(a: Achievement, t: Translate): string {
+  switch (a.category) {
+    case 'distance': return `${a.target} km`;
+    case 'days': return t('achievements.unit.days', { count: a.target });
+    case 'rivers': return t('achievements.unit.rivers', { count: a.target });
+    case 'countries': return t('achievements.unit.countries', { count: a.target });
+    case 'streak': return t('achievements.unit.streak', { count: a.target });
+    case 'class': return `${t('achievements.unit.classLabel')} ${ROMAN[a.target]}`;
+    case 'river': return a.name ?? '';
+  }
 }
 
 // Decorative badge colors, intentionally theme-independent.
@@ -136,26 +151,7 @@ const YEAR_TARGETS: Partial<Record<CountCategory, number[]>> = {
 };
 
 const LEGEND_COLOR = '#ffb800';
-
-// Iconic whitewater rivers. Display name as the user knows it; matched against
-// the free-text river names they log, normalized so accents/casing/punctuation
-// and "Río X" prefixes don't break the match.
-export const LEGENDARY_RIVERS: string[] = [
-  'Indus', 'Stikine', 'Bravo', 'Pascua', 'Baker', 'Rauma', 'Muksu', 'Sogndal',
-  'Fuy', 'Fantasy Falls', 'Upper Cherry', 'Humla Karnali', 'Glomåga', 'Ikopa',
-  'Bashkaus', 'Sary-Jaz', 'Zambezi', 'Futaleufú', 'Mayer', 'Cuervo', 'Claro',
-  'Blanco', 'Trancura', 'Nevados', 'Palguín', 'Puesco', 'Puelo',
-  'Little White Salmon', 'Kaituna', 'Keldua', 'Royal Gorge',
-];
-
-function norm(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
+const CLASSIC_COLOR = '#0a93ad';
 
 export interface AchievementsResult {
   totals: Totals;
@@ -164,6 +160,7 @@ export interface AchievementsResult {
     yearly: Achievement[];
     allTime: Achievement[];
   };
+  countries: GoalCountry[]; // avance de ríos por país
   unlockedCount: number;
   total: number;
 }
@@ -173,9 +170,8 @@ function sortByUnlock<T extends { unlocked: boolean }>(arr: T[]): T[] {
   return [...arr].sort((a, b) => (a.unlocked === b.unlocked ? 0 : a.unlocked ? -1 : 1));
 }
 
-export function computeAchievements(days: Day[]): AchievementsResult {
+export function computeAchievements(days: Day[], year = new Date().getFullYear()): AchievementsResult {
   const totals = computeTotals(days);
-  const year = new Date().getFullYear();
   const yearDays = days.filter((d) => d.date.startsWith(`${year}`));
   const yearTotals = computeTotals(yearDays);
 
@@ -217,23 +213,23 @@ export function computeAchievements(days: Day[]): AchievementsResult {
     }
   }
 
-  // Legendary rivers
-  const loggedNorm = totals.riverNames.map(norm).filter((n) => n.length >= 3);
-  const rivers: Achievement[] = LEGENDARY_RIVERS.map((name) => {
-    const key = norm(name);
-    const unlocked = loggedNorm.some((n) => n.includes(key) || key.includes(n));
-    return {
-      id: `rv-${key.replace(/\s+/g, '-')}`,
-      group: 'river' as const,
-      category: 'river' as const,
-      icon: 'medal',
-      color: LEGEND_COLOR,
-      target: 1,
-      current: unlocked ? 1 : 0,
-      unlocked,
-      name,
-    };
-  });
+  // Rivers worth a badge, by country
+  const progress = progressPerGoal(days);
+  const rivers: Achievement[] = RIVER_GOALS.map((goal, i) => ({
+    id: `rv-${goal.key}`,
+    group: 'river',
+    category: 'river',
+    icon: goal.legendary ? 'medal' : 'water',
+    color: goal.legendary ? LEGEND_COLOR : CLASSIC_COLOR,
+    target: 1,
+    current: Math.min(1, progress[i].runs),
+    unlocked: progress[i].runs > 0,
+    name: goal.name,
+    country: goal.country,
+    legendary: goal.legendary,
+    runs: progress[i].runs,
+    logged: progress[i].river,
+  }));
 
   const sections = {
     rivers: sortByUnlock(rivers),
@@ -243,5 +239,6 @@ export function computeAchievements(days: Day[]): AchievementsResult {
 
   const all = [...sections.rivers, ...sections.yearly, ...sections.allTime];
   const unlockedCount = all.filter((a) => a.unlocked).length;
-  return { totals, sections, unlockedCount, total: all.length };
+  const countries = goalCountries(RIVER_GOALS.map((g, i) => ({ country: g.country, unlocked: progress[i].runs > 0 })));
+  return { totals, sections, countries, unlockedCount, total: all.length };
 }

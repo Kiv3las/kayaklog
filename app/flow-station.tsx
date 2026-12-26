@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, ActivityIndicator, useWindowDimensions,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, Linking, Platform, RefreshControl, useWindowDimensions,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { LineChart } from 'react-native-gifted-charts';
@@ -15,97 +15,119 @@ import { WATER_LEVEL_COLOR, WATER_LEVEL_I18N } from '../lib/water';
 import { formatDisplayDate, parseDateISO, isoFromDate } from '../lib/dates';
 import {
   StationDetail, StationCurrent, FlowForecastDay, FlowStation, Paddle,
-  fetchStationDetail, loadCachedDetail, loadCachedStations, fetchStationsWithLatest,
-  classifyFlow, flowTrend, paddlesForStation,
+  loadCachedStations, fetchStationsWithLatest, classifyFlow, flowTrend,
 } from '../lib/flows';
+import { cachedStationDetail, emptyDetail, isWorldCode, sourceInfo, stationDetail } from '../lib/worldFlows';
+import { knownRivers, roundFlow } from '../lib/logForm';
+import { paddlesAt, riverOfStation } from '../lib/riverStation';
+import { dayIn, startOfDayIn } from '../lib/zonedDays';
+import { openLog } from '../lib/logIntent';
 import { useFlowFavorites } from '../lib/flowFavorites';
-import { timeAgoLabel, changeLabel } from '../components/FlowsBoard';
+import { flowsSignal } from '../lib/flowsSignal';
+import { hourlyReadingsInRange, isFlowStale, timeAgoLabel } from '../lib/flowFreshness';
+import { changeLabel, formatFlowValue, toCfs } from '../lib/formatFlow';
+import FlowHistoryChart, { currentHistoryDay, type HistoryPoint, type HistoryRange } from '../components/FlowHistoryChart';
+import { useFlowClock } from '../lib/useFlowClock';
 import StarsDisplay from '../components/StarsDisplay';
+import Chip from '../components/Chip';
+import FlowAlertCard from '../components/FlowAlertCard';
+import WaterfallLoader from '../components/WaterfallLoader';
 
-type Range = '24h' | '7d' | '30d';
-const RANGES: Range[] = ['24h', '7d', '30d'];
+const RANGES: HistoryRange[] = ['24h', '7d', '30d'];
+// Las redes internacionales se consultan de a una semana.
+const WORLD_RANGES: HistoryRange[] = ['24h', '7d'];
 const PADDLES_SHOWN = 5;
+const MAX_CONTENT_WIDTH = 720;
 // Ancho fijo de las etiquetas del eje X: la librería les da el ancho entre
 // puntos (~5 px con 56 puntos) y las trunca a "1.".
 const AXIS_LABEL_W = 34;
-
-interface ChartPoint {
-  value: number;
-  label: string;
-  hideDataPoint: boolean;
-  dataPointColor?: string;
-  dataPointRadius?: number;
-}
 
 function makeStyles(c: Colors) {
   return StyleSheet.create({
     safe: { flex: 1, backgroundColor: c.bg },
     header: {
       flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-      paddingHorizontal: spacing.md, paddingVertical: 12,
-      borderBottomWidth: 1, borderBottomColor: c.border, backgroundColor: c.cardBg,
+      paddingHorizontal: spacing.md, paddingVertical: spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border,
     },
-    backBtn: { flexDirection: 'row', alignItems: 'center', width: 70 },
-    backText: { color: c.primary, fontSize: 15 },
-    headerTitle: { fontSize: 17, fontWeight: '700', color: c.textPrimary, flexShrink: 1 },
-    favBtn: { width: 70, alignItems: 'flex-end' },
-    scroll: { padding: spacing.md, paddingBottom: 32 },
-    center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-    centerText: { fontSize: 15, color: c.textTertiary, textAlign: 'center' },
+    backBtn: { minHeight: 44, minWidth: 44, flexDirection: 'row', alignItems: 'center', paddingRight: spacing.sm, flexShrink: 1 },
+    backText: { color: c.gaugeAccent, fontSize: 16, fontWeight: '600', flexShrink: 1 },
+    favBtn: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
+    scroll: { alignSelf: 'center', width: '100%', maxWidth: MAX_CONTENT_WIDTH, padding: spacing.md, paddingBottom: spacing.xl },
+    center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.lg },
+    centerText: { fontSize: 15, color: c.textSecondary, textAlign: 'center' },
+    identity: { gap: spacing.xs, marginTop: spacing.sm, marginBottom: spacing.lg },
+    regionRow: { flexDirection: 'row', gap: spacing.xs, alignItems: 'center' },
+    region: { flexShrink: 1, color: c.gaugeAccent, fontSize: 13, fontWeight: '700' },
+    riverName: { color: c.textPrimary, fontSize: 38, fontFamily: Platform.select({ ios: 'Georgia', default: 'serif' }) },
+    stationName: { color: c.textSecondary, fontSize: 16 },
 
     currentCard: {
-      backgroundColor: c.cardBg, borderRadius: radius.md, padding: spacing.lg,
-      alignItems: 'center', borderWidth: 1, borderColor: c.border, marginBottom: spacing.md,
+      backgroundColor: c.gaugePanel, borderRadius: radius.xl, padding: spacing.lg, marginBottom: spacing.lg,
     },
-    currentLabel: { fontSize: 12, color: c.textTertiary, marginBottom: 6 },
-    currentRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-    currentValue: { fontSize: 44, fontWeight: '800', color: c.textPrimary },
-    currentUnit: { fontSize: 16, color: c.textTertiary },
+    cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+    currentLabel: { color: c.gaugePanelMuted, fontSize: 14, fontWeight: '600', flexShrink: 1 },
+    currentRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: spacing.sm, marginVertical: spacing.sm },
+    currentValue: { fontSize: 54, fontWeight: '700', color: c.gaugePanelText, fontVariant: ['tabular-nums'], flexShrink: 1 },
+    currentUnit: { fontSize: 20, fontWeight: '500', color: c.gaugePanelMuted },
+    logBtn: {
+      minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
+      backgroundColor: c.gaugeAccent, borderRadius: radius.md, marginBottom: 12, paddingHorizontal: spacing.md,
+    },
+    logText: { fontSize: 16, fontWeight: '700', color: c.cardBg },
+    link: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+    linkText: { fontSize: 14, fontWeight: '600', color: c.gaugeAccent },
     levelChip: {
-      flexDirection: 'row', alignItems: 'center', gap: 5,
-      paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, marginTop: 10,
+      maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, backgroundColor: '#FFFFFF16',
+      paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm,
     },
-    levelText: { fontSize: 14, fontWeight: '700' },
-    trendRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10 },
-    trendText: { fontSize: 14, fontWeight: '600', color: c.textSecondary },
-    updated: { fontSize: 12, color: c.textTertiary, marginTop: 6 },
+    levelText: { fontSize: 13, fontWeight: '600', color: c.gaugePanelText, flexShrink: 1 },
+    trendRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    trendText: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: c.gaugePanelAccent },
+    timestampRow: {
+      flexDirection: 'row', alignItems: 'center', gap: spacing.sm, borderTopWidth: 1,
+      borderTopColor: '#FFFFFF26', marginTop: spacing.md, paddingTop: spacing.md,
+    },
+    timestampText: { flex: 1, gap: 3 },
+    observedAt: { fontSize: 14, color: c.gaugePanelText, fontWeight: '600' },
+    updated: { fontSize: 13, color: c.gaugePanelMuted },
+    noReading: { marginTop: spacing.md, fontSize: 16, color: c.gaugePanelText },
+    retry: { flexDirection: 'row', marginTop: spacing.md },
 
     sectionTitle: {
-      fontSize: 13, fontWeight: '700', color: c.textTertiary,
-      textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: spacing.sm, marginTop: spacing.sm,
+      fontSize: 21, fontWeight: '700', color: c.textPrimary, marginBottom: spacing.sm, marginTop: spacing.sm,
     },
     segmented: {
-      flexDirection: 'row', backgroundColor: c.cardBg, borderRadius: radius.sm,
-      borderWidth: 1, borderColor: c.border, padding: 3, marginBottom: spacing.sm,
+      flexDirection: 'row', backgroundColor: c.gaugeTint, borderRadius: radius.md,
+      padding: 3, marginBottom: spacing.md,
     },
-    segment: { flex: 1, paddingVertical: 6, borderRadius: 6, alignItems: 'center' },
-    segmentActive: { backgroundColor: c.primary },
-    segmentText: { fontSize: 13, fontWeight: '600', color: c.textSecondary },
-    segmentTextActive: { color: '#fff' },
+    segment: { flex: 1, minHeight: 44, paddingVertical: spacing.xs, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+    segmentActive: { backgroundColor: c.cardBg },
+    segmentText: { fontSize: 14, fontWeight: '500', color: c.textSecondary, textAlign: 'center' },
+    segmentTextActive: { color: c.gaugeAccent, fontWeight: '700' },
     chartCard: {
       backgroundColor: c.cardBg, borderRadius: radius.md, borderWidth: 1, borderColor: c.border,
-      padding: spacing.md, paddingBottom: spacing.sm, marginBottom: spacing.md, overflow: 'hidden',
+      padding: spacing.md, marginBottom: spacing.md, overflow: 'hidden',
     },
-    noData: { textAlign: 'center', color: c.textTertiary, paddingVertical: 30 },
+    noData: { textAlign: 'center', color: c.textSecondary, paddingVertical: spacing.lg },
     legendRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
     legendDot: { width: 8, height: 8, borderRadius: 4 },
     legendDash: { width: 16, height: 0, borderTopWidth: 2, borderStyle: 'dashed' },
     legendLine: { width: 16, height: 2 },
-    legendText: { fontSize: 11, color: c.textTertiary },
+    legendText: { fontSize: 12, color: c.textSecondary, flexShrink: 1 },
 
-    statsRow: { flexDirection: 'row', gap: 8, marginBottom: spacing.sm },
+    statsRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm, rowGap: spacing.xs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border, paddingTop: spacing.md, marginTop: spacing.sm },
     rangeStat: {
-      flex: 1, backgroundColor: c.cardBg, borderRadius: radius.md, borderWidth: 1, borderColor: c.border,
-      alignItems: 'center', paddingVertical: 10,
+      flexGrow: 1, flexBasis: 70, gap: 2,
     },
-    rangeStatValue: { fontSize: 16, fontWeight: '800', color: c.textPrimary },
-    rangeStatLabel: { fontSize: 11, color: c.textTertiary, marginTop: 2 },
+    rangeStatValue: { fontSize: 18, fontWeight: '700', color: c.textPrimary, fontVariant: ['tabular-nums'] },
+    rangeStatLabel: { fontSize: 12, color: c.textSecondary },
 
     forecastMeta: { fontSize: 11, color: c.textTertiary, marginTop: 4 },
     forecastNote: { fontSize: 12, color: c.textSecondary, lineHeight: 17 },
     dayStrip: { gap: 6, paddingTop: spacing.sm },
     dayCell: {
-      width: 52, alignItems: 'center', paddingVertical: 8, gap: 3,
+      minWidth: 58, alignItems: 'center', paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, gap: 3,
       borderRadius: radius.sm, backgroundColor: c.bg,
     },
     dayName: { fontSize: 11, fontWeight: '700', color: c.textSecondary },
@@ -118,8 +140,8 @@ function makeStyles(c: Colors) {
       backgroundColor: c.cardBg, borderRadius: radius.md, borderWidth: 1, borderColor: c.border,
       padding: spacing.md, marginBottom: spacing.md,
     },
-    infoRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 5 },
-    infoLabel: { fontSize: 13, color: c.textTertiary },
+    infoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm, paddingVertical: spacing.sm },
+    infoLabel: { fontSize: 13, color: c.textSecondary },
     infoValue: { fontSize: 13, color: c.textPrimary, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
     thrRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5 },
     thrDot: { width: 10, height: 10, borderRadius: 5 },
@@ -130,6 +152,7 @@ function makeStyles(c: Colors) {
       flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7,
       borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border,
     },
+    firstRow: { borderTopWidth: 0, paddingTop: 0 },
     paddleInfo: { flex: 1 },
     paddleDate: { fontSize: 13, fontWeight: '600', color: c.textPrimary },
     paddleSection: { fontSize: 12, color: c.textTertiary },
@@ -137,21 +160,19 @@ function makeStyles(c: Colors) {
     paddleFlowSource: { fontSize: 10, color: c.textTertiary, textAlign: 'right' },
     paddleMore: { fontSize: 12, color: c.textTertiary, marginTop: 6 },
 
-    source: { fontSize: 11, color: c.textTertiary, textAlign: 'center', marginTop: 4 },
+    source: { fontSize: 12, color: c.textSecondary, marginTop: spacing.xs },
     axisLabel: { width: AXIS_LABEL_W, textAlign: 'center', fontSize: 9, color: c.textTertiary },
   });
 }
 
-function RangeStat({ label, value, styles }: { label: string; value: number; styles: ReturnType<typeof makeStyles> }) {
+function RangeStat({ label, value, styles }: { label: string; value: string; styles: ReturnType<typeof makeStyles> }) {
   return (
-    <View style={styles.rangeStat}>
-      <Text style={styles.rangeStatValue}>{value}</Text>
+    <View style={styles.rangeStat} accessible accessibilityLabel={`${label}, ${value} m³/s`}>
       <Text style={styles.rangeStatLabel}>{label}</Text>
+      <Text style={styles.rangeStatValue}>{value}</Text>
     </View>
   );
 }
-
-const round1 = (n: number) => Math.round(n * 10) / 10;
 
 // Reemplaza las etiquetas de texto por un componente de ancho fijo centrado
 // en su punto (el contenedor de la librería mide `spacing` y no recorta).
@@ -163,13 +184,15 @@ function withAxisLabels<T extends { label: string }>(
     : p));
 }
 
-// Un marcador por día remado: el punto más cercano a las 13:00 de ese día.
-function markPaddledPoints(times: Date[], paddleDays: Set<string>): Set<number> {
+// Un marcador por día remado: el punto más cercano a las 13:00 de ese día en
+// la hora del río. Los promedios diarios ya son fechas y no tienen hora.
+function markPaddledPoints(times: Date[], paddleDays: Set<string>, timeZone: string | null): Set<number> {
   const best = new Map<string, { idx: number; dist: number }>();
+  if (paddleDays.size === 0) return new Set();
   times.forEach((d, idx) => {
-    const day = isoFromDate(d);
+    const day = timeZone ? dayIn(d.getTime(), timeZone) : isoFromDate(d);
     if (!paddleDays.has(day)) return;
-    const dist = Math.abs(d.getHours() + d.getMinutes() / 60 - 13);
+    const dist = timeZone ? Math.abs(d.getTime() - startOfDayIn(day, timeZone) - 13 * 3600_000) : 0;
     const cur = best.get(day);
     if (!cur || dist < cur.dist) best.set(day, { idx, dist });
   });
@@ -177,45 +200,85 @@ function markPaddledPoints(times: Date[], paddleDays: Set<string>): Set<number> 
 }
 
 export default function FlowStationScreen() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const language = i18n.resolvedLanguage ?? i18n.language;
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { width } = useWindowDimensions();
   const { days } = useApp();
   const { isFavorite, toggle } = useFlowFavorites();
   // El param se llama "station" (no "code"): el handler de recuperación de
   // contraseña en _layout.tsx intercepta cualquier deep link con ?code=.
   const { station: code = '' } = useLocalSearchParams<{ station?: string }>();
+  const world = isWorldCode(code);
+  const source = useMemo(() => sourceInfo(code), [code]);
 
   const [detail, setDetail] = useState<StationDetail | null | undefined>(undefined);
   const [catalog, setCatalog] = useState<StationCurrent[] | null>(null);
-  const [range, setRange] = useState<Range>('7d');
+  const [range, setRange] = useState<HistoryRange>('7d');
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { width } = useWindowDimensions();
+  const [measuredChartWidth, setMeasuredChartWidth] = useState<number | null>(null);
+  const pendingDetail = useRef<Promise<StationDetail> | null>(null);
+  const scroll = useRef<ScrollView>(null);
+  const alertTop = useRef(0); // dónde queda la tarjeta de avisos
 
   useEffect(() => {
     let mounted = true;
+    setDetail((prev) => prev?.station.code === code ? prev : undefined);
     // Stale-while-revalidate, como el tablero: el último detalle visto se
     // pinta al tiro y el fresco lo reemplaza al llegar.
-    loadCachedDetail(code).then((cached) => {
+    cachedStationDetail(code).then((cached) => {
       if (mounted && cached) setDetail((prev) => prev ?? cached);
     });
-    fetchStationDetail(code)
-      .then((d) => { if (mounted) setDetail(d); })
-      .catch(() => { if (mounted) setDetail((prev) => prev ?? null); });
     // Catálogo para emparejar los ríos del registro con esta estación.
-    loadCachedStations()
+    (world ? Promise.resolve([]) : loadCachedStations())
       .then((cached) => cached ?? fetchStationsWithLatest())
       .then((items) => { if (mounted) setCatalog(items); })
       .catch(() => {});
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+      pendingDetail.current = null;
+    };
+  }, [code, world]);
+
+  const refreshDetail = useCallback(async () => {
+    if (pendingDetail.current) return;
+    const request = stationDetail(code);
+    pendingDetail.current = request;
+    const result = await request.catch(() => null);
+    if (pendingDetail.current === request) {
+      pendingDetail.current = null;
+      setFailed(!result);
+      setDetail((prev) => result ?? prev ?? emptyDetail(code));
+    }
   }, [code]);
+  const now = useFlowClock(refreshDetail);
+  const pullToRefresh = async () => {
+    setRefreshing(true);
+    try { await refreshDetail(); } finally { setRefreshing(false); }
+  };
 
   const station = detail?.station ?? null;
   const hourly = detail?.hourly ?? [];
   const daily = detail?.daily ?? [];
   const latest = hourly.length > 0 ? hourly[hourly.length - 1] : null;
-  const level = station && latest ? classifyFlow(station, latest.flow) : null;
-  const levelColor = level ? WATER_LEVEL_COLOR[level] : colors.primary;
+  // The detail RPC returns time/value pairs. The catalog also marks whether
+  // the station's last reading is a sample; match the exact observation.
+  const catalogReading = catalog?.find(item => item.station.code === code)?.latest;
+  const catalogSampleTime = catalogReading?.isSample ? Date.parse(catalogReading.ts) : null;
+  const sample = latest !== null && (latest.isSample || Date.parse(latest.ts) === catalogSampleTime);
+  const stale = latest !== null && isFlowStale(latest.ts, now);
+  const level = station && latest && !stale && !sample ? classifyFlow(station, latest.flow) : null;
+  const statusLabel = stale ? t('flows.detail.paused') : level ? t(WATER_LEVEL_I18N[level]) : null;
+  const chartColor = colors.gaugeAccent;
+  const observedAt = useMemo(() => {
+    if (!latest || !Number.isFinite(Date.parse(latest.ts))) return null;
+    return new Date(latest.ts).toLocaleString(language === 'es' ? 'es-CL' : 'en', {
+      year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: source.timeZone, timeZoneName: 'short',
+    });
+  }, [latest, language, source]);
   const hasThresholds = station != null && station.thrMedio !== null;
 
   // Lectura más cercana a 24 h antes de la última (si la serie alcanza).
@@ -224,122 +287,86 @@ export default function FlowStationScreen() {
     const target = new Date(latest.ts).getTime() - 24 * 3600_000;
     let best: { flow: number; dist: number } | null = null;
     for (const r of hourly) {
+      if (r.isSample || Date.parse(r.ts) === catalogSampleTime) continue;
       const dist = Math.abs(new Date(r.ts).getTime() - target);
       if (!best || dist < best.dist) best = { flow: r.flow, dist };
     }
     return best && best.dist < 4 * 3600_000 ? best.flow : null;
-  }, [hourly, latest]);
+  }, [hourly, latest, catalogSampleTime]);
 
-  const trend = latest && dayAgo !== null ? flowTrend(latest.flow, dayAgo) : null;
+  const trend = latest && !stale && !sample && dayAgo !== null && dayAgo > 0 ? flowTrend(latest.flow, dayAgo) : null;
   const change = latest ? changeLabel(t, latest.flow, dayAgo) : null;
 
   // ── Tus bajadas ──
   const paddles = useMemo<Paddle[]>(
-    () => (catalog ? paddlesForStation(days, catalog, code) : []),
+    () => (catalog ? paddlesAt(days, catalog, code) : []),
     [days, catalog, code],
   );
   const dailyByDay = useMemo(() => new Map(daily.map((d) => [d.day, d])), [daily]);
-  // Caudal de cada bajada: el anotado en el lap o, si no hay, el promedio DGA
-  // de ese día.
+  // Caudal de cada bajada: el anotado en el lap o, si no hay, el promedio de la
+  // estación ese día.
   const paddleFlows = useMemo(() => paddles.map((p) => {
-    if (p.flow != null) return { ...p, shownFlow: p.flow, fromDga: false };
-    const dga = dailyByDay.get(p.date)?.avg;
-    return { ...p, shownFlow: dga ?? null, fromDga: dga != null };
+    if (p.flow != null) return { ...p, shownFlow: p.flow, measured: false };
+    const mean = dailyByDay.get(p.date)?.avg;
+    return { ...p, shownFlow: mean ?? null, measured: mean != null };
   }), [paddles, dailyByDay]);
   const paddleRange = useMemo(() => {
     const flows = paddleFlows.map((p) => p.shownFlow).filter((f): f is number => f !== null);
     if (flows.length === 0) return null;
-    return { min: Math.round(Math.min(...flows)), max: Math.round(Math.max(...flows)) };
+    return { min: Math.min(...flows), max: Math.max(...flows) };
   }, [paddleFlows]);
   const paddleDays = useMemo(() => new Set(paddles.map((p) => p.date)), [paddles]);
+  // La de más estrellas (la más nueva, si empatan): a ese caudal te gustó el río.
+  const bestFlow = useMemo(() => {
+    const best = paddleFlows.filter((p) => p.shownFlow && p.stars >= 4).sort((a, b) => b.stars - a.stars)[0];
+    return best ? roundFlow(best.shownFlow!) : null;
+  }, [paddleFlows]);
 
   // ── Serie del rango elegido ──
   const series = useMemo(() => {
     if (range === '30d') {
-      const since = isoFromDate(new Date(Date.now() - 29 * 86400_000));
-      const rows = daily.filter((d) => d.day >= since);
+      const endDay = currentHistoryDay(now);
+      const since = new Date(endDay - 29 * 86400_000).toISOString().slice(0, 10);
+      const through = new Date(endDay).toISOString().slice(0, 10);
+      const rows = daily.filter(d => d.day >= since && d.day <= through && Number.isFinite(d.avg));
       return {
-        times: rows.map((d) => parseDateISO(d.day)),
-        values: rows.map((d) => d.avg),
-        min: rows.length ? Math.min(...rows.map((d) => d.min)) : 0,
-        max: rows.length ? Math.max(...rows.map((d) => d.max)) : 0,
+        points: rows.map(d => ({ date: parseDateISO(d.day), flow: d.avg })),
+        min: rows.length ? Math.min(...rows.map(d => d.min)) : 0,
+        max: rows.length ? Math.max(...rows.map(d => d.max)) : 0,
       };
     }
-    const hours = range === '24h' ? 24 : 7 * 24;
-    const since = latest ? new Date(latest.ts).getTime() - hours * 3600_000 : 0;
-    const rows = hourly.filter((r) => new Date(r.ts).getTime() >= since);
-    const values = rows.map((r) => r.flow);
+    const rows = hourlyReadingsInRange(hourly, range, now).filter(r => Number.isFinite(r.flow));
+    const points: HistoryPoint[] = rows.map(r => ({
+      date: new Date(r.ts), flow: r.flow, isSample: r.isSample || Date.parse(r.ts) === catalogSampleTime,
+    }));
     return {
-      times: rows.map((r) => new Date(r.ts)),
-      values,
-      min: values.length ? Math.min(...values) : 0,
-      max: values.length ? Math.max(...values) : 0,
+      points,
+      min: rows.length ? Math.min(...rows.map(r => r.flow)) : 0,
+      max: rows.length ? Math.max(...rows.map(r => r.flow)) : 0,
     };
-  }, [range, daily, hourly, latest]);
+  }, [range, daily, hourly, now, catalogSampleTime]);
 
   const rangeStats = useMemo(() => {
-    if (series.values.length === 0) return null;
-    const avg = series.values.reduce((a, b) => a + b, 0) / series.values.length;
-    return { min: round1(series.min), avg: round1(avg), max: round1(series.max) };
+    if (!series.points.length) return null;
+    const avg = series.points.reduce((sum, p) => sum + p.flow, 0) / series.points.length;
+    return { min: series.min, avg, max: series.max };
   }, [series]);
 
-  // Umbrales dibujables como líneas de referencia: solo los que no aplastan
-  // la escala del gráfico (hasta ~1.6× el máximo de la serie).
+  // Only draw thresholds near the measured range, so larger values do not
+  // flatten the hydrograph.
   const refLines = useMemo(() => {
-    if (!station || station.thrMedio === null || series.values.length === 0) return [];
-    const cap = Math.max(...series.values) * 1.6;
-    const candidates: { value: number; color: string }[] = [
+    if (!station || !series.points.length) return [];
+    const cap = Math.max(...series.points.map(p => p.flow)) * 1.6;
+    return [
       { value: station.thrMedio, color: WATER_LEVEL_COLOR.medio },
-      { value: station.thrAlto as number, color: WATER_LEVEL_COLOR.alto },
-      { value: station.thrCrecida as number, color: WATER_LEVEL_COLOR.crecida },
-    ];
-    return candidates.filter((c) => c.value <= cap);
-  }, [station, series]);
-
-  const chartMax = useMemo(() => {
-    if (series.values.length === 0) return undefined;
-    const refMax = refLines.length > 0 ? Math.max(...refLines.map((r) => r.value)) : 0;
-    return Math.ceil(Math.max(...series.values, refMax) * 1.1);
-  }, [series, refLines]);
-
-  // Puntos del gráfico. 168 puntos horarios apretarían el eje: en 7 días va
-  // 1 de cada 3 h. Etiquetas: hora en 24 h, día del mes en 7 y 30 días.
-  const chartData = useMemo<ChartPoint[]>(() => {
-    const step = range === '7d' ? 3 : 1;
-    const keep = series.times
-      .map((d, i) => ({ d, v: series.values[i], i }))
-      .filter(({ i }) => i % step === 0 || i === series.times.length - 1);
-    const marked = markPaddledPoints(keep.map((k) => k.d), paddleDays);
-    let prevLabel = '';
-    const points: ChartPoint[] = keep.map(({ d, v }, idx) => {
-      let label = '';
-      if (range === '24h') {
-        if (d.getHours() % 6 === 0) label = `${d.getHours()}h`;
-      } else {
-        const day = `${d.getDate()}`;
-        if (day !== prevLabel && (range === '7d' || d.getDate() % 5 === 0)) label = day;
-        prevLabel = day;
-      }
-      const isPaddle = marked.has(idx);
-      return {
-        value: v,
-        label,
-        hideDataPoint: !isPaddle,
-        ...(isPaddle ? { dataPointColor: colors.starGold, dataPointRadius: 5 } : {}),
-      };
-    });
-    // Dos etiquetas demasiado juntas se enciman ("13" de un día parcial con
-    // un solo punto + "14"): se borra la anterior.
-    const minGap = Math.ceil(points.length / 9);
-    let last = -1;
-    points.forEach((p, i) => {
-      if (!p.label) return;
-      if (last >= 0 && i - last < minGap) points[last].label = '';
-      last = i;
-    });
-    return points;
-  }, [series, range, paddleDays, colors.starGold]);
-  const hasPaddleMarks = chartData.some((p) => !p.hideDataPoint);
+      { value: station.thrAlto, color: WATER_LEVEL_COLOR.alto },
+      { value: station.thrCrecida, color: WATER_LEVEL_COLOR.crecida },
+    ].filter((line): line is { value: number; color: string } => line.value !== null && line.value >= 0 && line.value <= cap);
+  }, [station, series.points]);
+  const paddleIndices = useMemo(
+    () => markPaddledPoints(series.points.map(p => p.date), paddleDays, range === '30d' ? null : source.timeZone),
+    [series.points, paddleDays, range, source],
+  );
 
   // ── Pronóstico ──
   const forecast = useMemo(() => detail?.forecast ?? [], [detail]);
@@ -371,135 +398,160 @@ export default function FlowStationScreen() {
         };
       }),
       splitIndex: Math.max(observed.length - 1, 0),
-      max: Math.ceil(Math.max(...points.map((p) => p.value)) * 1.15),
+      max: Math.max(1, Math.ceil(Math.max(...points.map((p) => p.value)) * 1.15)),
     };
   }, [forecast, daily, t]);
 
+  const logHere = () => {
+    if (!station) return;
+    const names = [...knownRivers(days).map((r) => r.name), ...(catalog ?? []).map((i) => i.station.riverName)];
+    openLog(router, { river: riverOfStation(station, names) });
+  };
+
+  const retry = <Chip icon="refresh" label={t('flows.retry')} onPress={pullToRefresh} />;
   const isFav = isFavorite(code);
-  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/(tabs)/rivers' as any));
-  const chartWidth = width - spacing.md * 4 - 40;
-  const chartSpacing = (chartWidth - 20) / Math.max(chartData.length - 1, 1);
+  const goBack = () => {
+    if (router.canGoBack()) return router.back();
+    flowsSignal.openFlows = true;
+    router.replace('/(tabs)/rivers');
+  };
+  const availableWidth = measuredChartWidth ?? Math.min(width, MAX_CONTENT_WIDTH) - spacing.md * 2;
+  const chartWidth = Math.max(40, availableWidth - spacing.md * 2 - 46);
   const forecastSpacing = forecastChart ? (chartWidth - 20) / Math.max(forecastChart.data.length - 1, 1) : 0;
 
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={goBack}>
-          <Ionicons name="chevron-back" size={24} color={colors.primary} />
+        <TouchableOpacity style={styles.backBtn} onPress={goBack} accessibilityRole="button" accessibilityLabel={t('settings.back')}>
+          <Ionicons name="chevron-back" size={22} color={colors.gaugeAccent} />
           <Text style={styles.backText}>{t('settings.back')}</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>{station?.riverName ?? ''}</Text>
         <TouchableOpacity
           style={styles.favBtn}
           onPress={() => toggle(code)}
           disabled={!station}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityState={{ selected: isFav, disabled: !station }}
           accessibilityLabel={isFav ? t('flows.removeFavorite') : t('flows.addFavorite')}
         >
-          {station && <Ionicons name={isFav ? 'heart' : 'heart-outline'} size={23} color={isFav ? colors.danger : colors.primary} />}
+          {station && <Ionicons name={isFav ? 'heart' : 'heart-outline'} size={23} color={isFav ? colors.danger : colors.gaugeAccent} />}
         </TouchableOpacity>
       </View>
 
       {detail === undefined ? (
-        <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
+        <View style={styles.center}><WaterfallLoader label={t('flows.loading')} /></View>
       ) : detail === null || station === null ? (
-        <View style={styles.center}>
+        <ScrollView contentContainerStyle={styles.center} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} />}>
           <Ionicons name="cloud-offline-outline" size={44} color={colors.textTertiary} />
           <Text style={styles.centerText}>{t('flows.error')}</Text>
-        </View>
+          {retry}
+        </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-          <Animated.View entering={FadeInDown.duration(350)} style={styles.currentCard}>
-            <Text style={styles.currentLabel}>{t('flows.detail.current')}</Text>
+        <ScrollView ref={scroll} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} />} showsVerticalScrollIndicator={false}>
+          <View style={styles.identity}>
+            <View style={styles.regionRow}>
+              <Ionicons name="location-outline" size={16} color={colors.gaugeAccent} />
+              <Text style={styles.region}>{station.region}</Text>
+            </View>
+            <Text style={styles.riverName} accessibilityRole="header">{station.riverName}</Text>
+            <Text style={styles.stationName}>{station.name}</Text>
+          </View>
+          <View style={styles.currentCard}>
+            <View style={styles.cardHead}>
+              <Text style={styles.currentLabel}>{t(sample ? 'flows.sampleReading' : stale || !latest ? 'flows.lastReading' : 'flows.detail.current')}</Text>
+              {statusLabel && (
+                <View style={styles.levelChip}>
+                  <Ionicons name={stale ? 'time-outline' : 'water'} size={15} color={stale ? '#FFD298' : colors.gaugePanelAccent} />
+                  <Text style={styles.levelText}>{statusLabel}</Text>
+                </View>
+              )}
+            </View>
             {latest ? (
               <>
                 <View style={styles.currentRow}>
-                  <Text style={styles.currentValue}>{Math.round(latest.flow)}</Text>
+                  <Text style={styles.currentValue}>{formatFlowValue(latest.flow, language)}</Text>
                   <Text style={styles.currentUnit}>m³/s</Text>
+                  {code.startsWith('usgs:') && (
+                    <Text style={styles.currentUnit}>{`${formatFlowValue(toCfs(latest.flow), language)} cfs`}</Text>
+                  )}
                 </View>
-                {level && (
-                  <View style={[styles.levelChip, { backgroundColor: `${levelColor}22` }]}>
-                    <Ionicons name="water" size={14} color={levelColor} />
-                    <Text style={[styles.levelText, { color: levelColor }]}>{t(WATER_LEVEL_I18N[level])}</Text>
-                  </View>
-                )}
                 {trend && (
                   <View style={styles.trendRow}>
                     <Ionicons
                       name={trend === 'up' ? 'trending-up' : trend === 'down' ? 'trending-down' : 'remove'}
                       size={16}
-                      color={colors.textSecondary}
+                      color={colors.gaugePanelAccent}
                     />
                     <Text style={styles.trendText}>
                       {trend === 'flat' ? t('flows.trendFlat') : `${t(trend === 'up' ? 'flows.trendUp' : 'flows.trendDown')} · ${change}`}
                     </Text>
                   </View>
                 )}
-                <Text style={styles.updated}>{timeAgoLabel(t, latest.ts)}</Text>
+                <View style={styles.timestampRow} accessible>
+                  <Ionicons name="time-outline" size={18} color={colors.gaugePanelMuted} />
+                  <View style={styles.timestampText}>
+                    {observedAt && <Text style={styles.observedAt}>{observedAt}</Text>}
+                    <Text style={styles.updated}>{timeAgoLabel(t, latest.ts, now)}</Text>
+                  </View>
+                </View>
               </>
             ) : (
-              <Text style={styles.noData}>{t('flows.detail.empty')}</Text>
+              <>
+                <Text style={styles.noReading}>{t(failed ? 'flows.error' : 'flows.detail.empty')}</Text>
+                {failed && <View style={styles.retry}>{retry}</View>}
+              </>
             )}
-          </Animated.View>
+          </View>
 
-          <Animated.View entering={FadeInDown.duration(350).delay(60)}>
-            <Text style={styles.sectionTitle}>{t('flows.detail.history')}</Text>
-            <View style={styles.segmented}>
-              {RANGES.map((r) => (
-                <TouchableOpacity key={r} style={[styles.segment, range === r && styles.segmentActive]} onPress={() => setRange(r)}>
+          <TouchableOpacity style={styles.logBtn} onPress={logHere} accessibilityRole="button">
+            <Ionicons name="add-circle-outline" size={20} color={colors.cardBg} />
+            <Text style={styles.logText}>{t('flows.logHere')}</Text>
+          </TouchableOpacity>
+          {source.live && (
+            <View onLayout={(e) => { alertTop.current = e.nativeEvent.layout.y; }}>
+              <FlowAlertCard
+                key={code}
+                station={station}
+                now={latest && !stale && !sample ? latest.flow : null}
+                best={bestFlow}
+                known={daily.map((d) => d.max)}
+                onOpen={() => scroll.current?.scrollTo({ y: alertTop.current - spacing.sm })}
+              />
+            </View>
+          )}
+
+          {(latest || !failed) && <View>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>{t('flows.detail.history')}</Text>
+            <View style={styles.segmented} accessibilityRole="tablist" accessibilityLabel={t('flows.detail.history')}>
+              {(world ? WORLD_RANGES : RANGES).map((r) => (
+                <TouchableOpacity
+                  key={r}
+                  style={[styles.segment, range === r && styles.segmentActive]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: range === r }}
+                  onPress={() => setRange(r)}
+                >
                   <Text style={[styles.segmentText, range === r && styles.segmentTextActive]}>
                     {t(`flows.detail.range${r}` as any)}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
-            {rangeStats && (
-              <View style={styles.statsRow}>
-                <RangeStat label={t('flows.detail.min')} value={rangeStats.min} styles={styles} />
-                <RangeStat label={t('flows.detail.avg')} value={rangeStats.avg} styles={styles} />
-                <RangeStat label={t('flows.detail.max')} value={rangeStats.max} styles={styles} />
-              </View>
-            )}
-            <View style={styles.chartCard}>
-              {chartData.length < 2 ? (
+            <View style={styles.chartCard} onLayout={(e) => setMeasuredChartWidth(e.nativeEvent.layout.width)}>
+              {series.points.length === 0 ? (
                 <Text style={styles.noData}>{t('flows.detail.emptyRange')}</Text>
               ) : (
                 <>
-                  <LineChart
+                  <FlowHistoryChart
                     key={range}
-                    data={withAxisLabels(chartData, chartSpacing, styles.axisLabel)}
-                    width={chartWidth}
-                    height={160}
-                    thickness={2}
-                    color={levelColor}
-                    startFillColor={levelColor}
-                    endFillColor={levelColor}
-                    startOpacity={0.25}
-                    endOpacity={0.03}
-                    areaChart
-                    hideDataPoints={false}
-                    maxValue={chartMax}
-                    yAxisTextStyle={{ color: colors.textTertiary, fontSize: 10 }}
-                    xAxisLabelTextStyle={{ color: colors.textTertiary, fontSize: 9 }}
-                    yAxisThickness={0}
-                    xAxisThickness={1}
-                    xAxisColor={colors.border}
-                    noOfSections={4}
-                    rulesColor={colors.border}
-                    rulesType="dashed"
-                    initialSpacing={4}
-                    spacing={chartSpacing}
-                    showReferenceLine1={refLines.length > 0}
-                    referenceLine1Position={refLines[0]?.value ?? 0}
-                    referenceLine1Config={{ color: refLines[0]?.color, dashWidth: 4, dashGap: 6, thickness: 1 }}
-                    showReferenceLine2={refLines.length > 1}
-                    referenceLine2Position={refLines[1]?.value ?? 0}
-                    referenceLine2Config={{ color: refLines[1]?.color, dashWidth: 4, dashGap: 6, thickness: 1 }}
-                    showReferenceLine3={refLines.length > 2}
-                    referenceLine3Position={refLines[2]?.value ?? 0}
-                    referenceLine3Config={{ color: refLines[2]?.color, dashWidth: 4, dashGap: 6, thickness: 1 }}
+                    points={series.points}
+                    range={range}
+                    now={now}
+                    thresholds={refLines}
+                    paddleIndices={paddleIndices}
+                    timeZone={source.timeZone}
                   />
-                  {hasPaddleMarks && (
+                  {paddleIndices.size > 0 && (
                     <View style={styles.legendRow}>
                       <View style={[styles.legendDot, { backgroundColor: colors.starGold }]} />
                       <Text style={styles.legendText}>{t('flows.detail.paddleLegend')}</Text>
@@ -507,11 +559,19 @@ export default function FlowStationScreen() {
                   )}
                 </>
               )}
+              {rangeStats && (
+                <View style={styles.statsRow}>
+                  <RangeStat label={t('flows.detail.min')} value={formatFlowValue(rangeStats.min, language)} styles={styles} />
+                  <RangeStat label={t('flows.detail.avg')} value={formatFlowValue(rangeStats.avg, language)} styles={styles} />
+                  <RangeStat label={t('flows.detail.max')} value={formatFlowValue(rangeStats.max, language)} styles={styles} />
+                </View>
+              )}
+              {source.shortHistory && <Text style={styles.source}>{t('flows.detail.shortHistory')}</Text>}
             </View>
-          </Animated.View>
+          </View>}
 
-          <Animated.View entering={FadeInDown.duration(350).delay(120)}>
-            <Text style={styles.sectionTitle}>{t('flows.detail.forecast')}</Text>
+          {!world && <View>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>{t('flows.detail.forecast')}</Text>
             <View style={styles.chartCard}>
               {forecast.length === 0 ? (
                 <Text style={styles.noData}>{t('flows.detail.forecastEmpty')}</Text>
@@ -524,17 +584,17 @@ export default function FlowStationScreen() {
                         width={chartWidth}
                         height={140}
                         thickness={2}
-                        color={levelColor}
+                        color={chartColor}
                         hideDataPoints
                         maxValue={forecastChart.max}
                         lineSegments={[{
                           startIndex: forecastChart.splitIndex,
                           endIndex: forecastChart.data.length - 1,
-                          color: levelColor,
+                          color: chartColor,
                           strokeDashArray: [6, 4],
                         }]}
-                        yAxisTextStyle={{ color: colors.textTertiary, fontSize: 10 }}
-                        xAxisLabelTextStyle={{ color: colors.textTertiary, fontSize: 9 }}
+                        yAxisTextStyle={{ color: colors.textSecondary, fontSize: 11 }}
+                        xAxisLabelTextStyle={{ color: colors.textSecondary, fontSize: 11 }}
                         yAxisThickness={0}
                         xAxisThickness={1}
                         xAxisColor={colors.border}
@@ -545,9 +605,9 @@ export default function FlowStationScreen() {
                         spacing={forecastSpacing}
                       />
                       <View style={styles.legendRow}>
-                        <View style={[styles.legendLine, { backgroundColor: levelColor }]} />
+                        <View style={[styles.legendLine, { backgroundColor: chartColor }]} />
                         <Text style={styles.legendText}>{t('flows.detail.observed')}</Text>
-                        <View style={[styles.legendDash, { borderColor: levelColor, marginLeft: 8 }]} />
+                        <View style={[styles.legendDash, { borderColor: chartColor, marginLeft: 8 }]} />
                         <Text style={styles.legendText}>{t('flows.detail.estimated')}</Text>
                       </View>
                     </>
@@ -558,7 +618,7 @@ export default function FlowStationScreen() {
                       {t(detail.hasFlowForecast ? 'flows.detail.forecastFlowUnavailable' : 'flows.detail.forecastNoFlow')}
                     </Text>
                   )}
-                  <ForecastStrip forecast={forecast} styles={styles} colors={colors} t={t} />
+                  <ForecastStrip forecast={forecast} styles={styles} colors={colors} t={t} language={language} />
                   {detail.forecastIssuedAt && (
                     <Text style={styles.forecastMeta}>
                       {t('flows.detail.forecastIssued', { ago: timeAgoLabel(t, detail.forecastIssuedAt) })}
@@ -567,21 +627,21 @@ export default function FlowStationScreen() {
                 </>
               )}
             </View>
-          </Animated.View>
+          </View>}
 
           {paddles.length > 0 && (
-            <Animated.View entering={FadeInDown.duration(350).delay(180)}>
-              <Text style={styles.sectionTitle}>{t('flows.detail.yourPaddles')}</Text>
+            <View>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>{t('flows.detail.yourPaddles')}</Text>
               <View style={styles.infoCard}>
                 {paddleRange && (
                   <Text style={styles.paddleSummary}>
                     {paddleRange.min === paddleRange.max
-                      ? t('flows.detail.paddlesAt', { value: paddleRange.min })
-                      : t('flows.detail.paddlesBetween', { min: paddleRange.min, max: paddleRange.max })}
+                      ? t('flows.detail.paddlesAt', { value: formatFlowValue(paddleRange.min, language) })
+                      : t('flows.detail.paddlesBetween', { min: formatFlowValue(paddleRange.min, language), max: formatFlowValue(paddleRange.max, language) })}
                   </Text>
                 )}
                 {paddleFlows.slice(0, PADDLES_SHOWN).map((p, i) => (
-                  <View key={`${p.date}-${i}`} style={styles.paddleRow}>
+                  <View key={`${p.date}-${i}`} style={[styles.paddleRow, i === 0 && !paddleRange && styles.firstRow]}>
                     <View style={styles.paddleInfo}>
                       <Text style={styles.paddleDate}>{formatDisplayDate(p.date)}</Text>
                       {p.section && <Text style={styles.paddleSection}>{p.section}</Text>}
@@ -589,9 +649,9 @@ export default function FlowStationScreen() {
                     <StarsDisplay value={p.stars} size={11} />
                     <View>
                       <Text style={styles.paddleFlow}>
-                        {p.shownFlow !== null ? `${Math.round(p.shownFlow)} m³/s` : '–'}
+                        {p.shownFlow !== null ? `${formatFlowValue(p.shownFlow, language)} m³/s` : '–'}
                       </Text>
-                      {p.fromDga && <Text style={styles.paddleFlowSource}>{t('flows.detail.paddleDga')}</Text>}
+                      {p.measured && <Text style={styles.paddleFlowSource}>{t('flows.detail.paddleDay', { source: source.name })}</Text>}
                     </View>
                   </View>
                 ))}
@@ -599,28 +659,26 @@ export default function FlowStationScreen() {
                   <Text style={styles.paddleMore}>{t('flows.detail.paddlesMore', { count: paddleFlows.length - PADDLES_SHOWN })}</Text>
                 )}
               </View>
-            </Animated.View>
+            </View>
           )}
 
           {hasThresholds && <Thresholds station={station} styles={styles} t={t} />}
 
-          <Text style={styles.sectionTitle}>{t('flows.detail.station')}</Text>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>{t('flows.detail.station')}</Text>
           <View style={styles.infoCard}>
             <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>{t('flows.detail.stationName')}</Text>
-              <Text style={styles.infoValue} numberOfLines={2}>{station.name}</Text>
+              <Text style={styles.infoLabel}>{world ? t('flows.detail.stationCode', { source: source.name }) : t('flows.detail.code')}</Text>
+              <Text style={styles.infoValue}>{source.stationId}</Text>
             </View>
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>{t('flows.detail.code')}</Text>
-              <Text style={styles.infoValue}>{station.code}</Text>
-            </View>
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>{t('flows.detail.region')}</Text>
-              <Text style={styles.infoValue}>{station.region}</Text>
-            </View>
+            <Text style={styles.source}>{source.credit ?? t('flows.detail.source')}</Text>
+            {source.page && (
+              <TouchableOpacity style={styles.link} accessibilityRole="link" onPress={() => { void Linking.openURL(source.page!); }}>
+                <Text style={styles.linkText}>{t('flows.detail.official')}</Text>
+                <Ionicons name="open-outline" size={15} color={colors.gaugeAccent} />
+              </TouchableOpacity>
+            )}
           </View>
 
-          <Text style={styles.source}>{t('flows.detail.source')}</Text>
           {forecastChart && <Text style={styles.source}>{t('flows.detail.forecastNote')}</Text>}
           {forecast.length > 0 && <Text style={styles.source}>{t('flows.detail.forecastSource')}</Text>}
         </ScrollView>
@@ -630,10 +688,11 @@ export default function FlowStationScreen() {
 }
 
 // Tira horizontal de 16 días: lluvia, máxima y caudal estimado.
-function ForecastStrip({ forecast, styles, colors, t }: {
+function ForecastStrip({ forecast, styles, colors, t, language }: {
   forecast: FlowForecastDay[];
   styles: ReturnType<typeof makeStyles>;
   colors: Colors;
+  language: string;
   t: (k: any, o?: any) => any;
 }) {
   const weekdays = t('days.short', { returnObjects: true }) as string[];
@@ -655,7 +714,7 @@ function ForecastStrip({ forecast, styles, colors, t }: {
               {rain >= 0.5 ? `${Math.round(rain)} mm` : '–'}
             </Text>
             {f.tempMax !== null && <Text style={styles.dayTemp}>{Math.round(f.tempMax)}°</Text>}
-            {f.flow !== null && <Text style={styles.dayFlow}>{Math.round(f.flow)}</Text>}
+            {f.flow !== null && <Text style={styles.dayFlow}>{formatFlowValue(f.flow, language)} m³/s</Text>}
           </View>
         );
       })}
@@ -669,8 +728,8 @@ function Thresholds({ station, styles, t }: {
   t: (k: any, o?: any) => string;
 }) {
   return (
-    <Animated.View entering={FadeInDown.duration(350).delay(240)}>
-      <Text style={styles.sectionTitle}>{t('flows.detail.thresholds')}</Text>
+    <View>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>{t('flows.detail.thresholds')}</Text>
       <View style={styles.infoCard}>
         <View style={styles.thrRow}>
           <View style={[styles.thrDot, { backgroundColor: WATER_LEVEL_COLOR.bajo }]} />
@@ -689,6 +748,6 @@ function Thresholds({ station, styles, t }: {
           <Text style={styles.thrText}>{t('flows.detail.thresholdCrecida', { value: station.thrCrecida })}</Text>
         </View>
       </View>
-    </Animated.View>
+    </View>
   );
 }

@@ -22,6 +22,9 @@ export interface Lap {
   // "most/least water"); `flow` is an optional precise reading in m³/s.
   waterLevel?: WaterLevel;
   flow?: number;
+  // Día en que se guardó sin poder consultar el caudal (sin señal). La app lo
+  // completa después y quita la marca: ver lib/pendingFlows.ts.
+  flowPending?: string;
   // Legacy single put-in/take-out — kept for backward compatibility with
   // laps logged before per-section locations existed.
   startLocation?: LatLng;
@@ -34,6 +37,9 @@ export interface Lap {
 export interface River {
   name: string;
   country: string;
+  // Estación de caudal elegida para este río: código BNA de la DGA o
+  // "red:id" de lib/world. Opcional: los días antiguos no la traen.
+  station?: string;
   laps: Lap[];
 }
 

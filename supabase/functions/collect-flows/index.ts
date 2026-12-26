@@ -1,5 +1,6 @@
 // collect-flows-hourly llama esta función cada hora al minuto 5. El tablero y
 // el historial usan la hora original de la observación para calcular su edad.
+import { rejectNonCron } from '../_shared/cron.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { fetchCaudalReadings } from './caudal.ts';
 import { fetchChileWaterLevelsReadings } from './chilewaterlevels.ts';
@@ -7,7 +8,9 @@ import { fetchChileWaterLevelsReadings } from './chilewaterlevels.ts';
 interface Reading { station_code: string; ts: string; flow: number }
 const HOUR = 3_600_000;
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
+  const rejected = rejectNonCron(req);
+  if (rejected) return rejected;
   try {
     const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
       auth: { persistSession: false },

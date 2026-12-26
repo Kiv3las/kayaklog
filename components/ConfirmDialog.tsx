@@ -97,7 +97,8 @@ export default function ConfirmDialog({ visible, title, message, detail, onConfi
 
   return (
     <Modal transparent visible={visible} animationType="none" onRequestClose={onCancel}>
-      <Pressable style={styles.overlay} onPress={onCancel}>
+      {/* Si el fondo fuera accesible, VoiceOver no llegaría a los botones. */}
+      <Pressable accessible={false} style={styles.overlay} onPress={onCancel}>
         <Animated.View style={[styles.card, { transform: [{ scale }], opacity }]}>
           <View style={styles.iconWrap}>
             <Ionicons name="trash" size={28} color="#fff" />
@@ -107,10 +108,10 @@ export default function ConfirmDialog({ visible, title, message, detail, onConfi
           {detail && <Text style={styles.detail}>{detail}</Text>}
           <Text style={styles.warning}>{t('confirm.cannotUndo')}</Text>
           <View style={styles.btnRow}>
-            <TouchableOpacity style={[styles.btn, styles.cancelBtn]} onPress={onCancel}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.btn, styles.cancelBtn]} onPress={onCancel}>
               <Text style={styles.cancelText}>{t('confirm.cancel')}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.btn, styles.dangerBtn]} onPress={onConfirm}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.btn, styles.dangerBtn]} onPress={onConfirm}>
               <Text style={styles.dangerText}>{resolvedConfirmLabel}</Text>
             </TouchableOpacity>
           </View>

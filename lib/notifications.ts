@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { Day, Settings } from './types';
 import { todayISO } from './dates';
@@ -57,4 +59,25 @@ export async function refreshNotificationSchedule(
 
   const [h, m] = settings.notifTime.split(':').map(Number);
   await scheduleDaily(h, m);
+}
+
+// Dirección a la que el servidor le manda notificaciones a este teléfono. La da
+// Expo, así que falla sin conexión.
+export async function pushToken(): Promise<string> {
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync('flow-alerts', {
+      name: i18n.t('alerts.list'), importance: Notifications.AndroidImportance.HIGH,
+    });
+  }
+  const { data } = await Notifications.getExpoPushTokenAsync({ projectId: Constants.expoConfig?.extra?.eas?.projectId });
+  return data;
+}
+
+// Al cerrar sesión, para que no lleguen aquí los avisos de esa cuenta. No necesita
+// conexión: el servidor se entera en el próximo envío. Sin apagar el registro
+// automático, la librería volvería a inscribir el teléfono al abrir la app. El
+// recordatorio diario lo programa el teléfono y no pasa por aquí.
+export async function stopPush(): Promise<void> {
+  await Notifications.setAutoServerRegistrationEnabledAsync(false);
+  await Notifications.unregisterForNotificationsAsync();
 }

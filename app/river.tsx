@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView,
 } from 'react-native';
@@ -9,15 +9,23 @@ import { useApp } from '../lib/AppContext';
 import { useTheme } from '../lib/themeContext';
 import type { Colors } from '../constants/theme';
 import { spacing, radius } from '../constants/theme';
-import { Difficulty, Lap, WaterLevel } from '../lib/types';
+import { Difficulty, Lap, LatLng, River } from '../lib/types';
 import { formatTime } from '../lib/stats';
 import { formatDisplayDate } from '../lib/dates';
 import { countryByCode } from '../lib/countries';
-import { WATER_LEVEL_COLOR, WATER_LEVEL_I18N, waterRank } from '../lib/water';
-import { StationCurrent, fetchStationsWithLatest, matchStationForRiver, classifyFlow } from '../lib/flows';
+import { WATER_LEVEL_COLOR, WATER_LEVEL_I18N, waterAmount } from '../lib/water';
+import { StationCurrent, classifyFlow } from '../lib/flows';
+import { currentForRiver, pinOf } from '../lib/riverStation';
+import { stationsOfRiver } from '../lib/world/catalog';
+import { flowsSignal } from '../lib/flowsSignal';
+import { openLog } from '../lib/logIntent';
 import StarsDisplay from '../components/StarsDisplay';
+import WaterChip from '../components/WaterChip';
 import PressableScale from '../components/PressableScale';
-import { timeAgoLabel } from '../components/FlowsBoard';
+import { flowReadingLabel, isFlowStale } from '../lib/flowFreshness';
+import { riverKey } from '../lib/riverNames';
+import { formatFlowValue } from '../lib/formatFlow';
+import { useFlowClock } from '../lib/useFlowClock';
 
 const DIFFICULTY_COLOR: Record<Difficulty, string> = {
   I: '#30d158', II: '#34c759', III: '#ffd60a', IV: '#ff9f0a', V: '#ff453a', VI: '#bf5af2',
@@ -53,6 +61,11 @@ function makeStyles(c: Colors) {
     flowNowLabel: { fontSize: 11, color: c.textTertiary, textTransform: 'uppercase', letterSpacing: 0.5 },
     flowNowValue: { fontSize: 17, fontWeight: '800', color: c.textPrimary, marginTop: 1 },
     flowNowUpdated: { fontSize: 11, color: c.textTertiary, marginTop: 1 },
+    logBtn: {
+      minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+      backgroundColor: c.primary, borderRadius: radius.md, marginBottom: spacing.md, paddingHorizontal: spacing.md,
+    },
+    logText: { fontSize: 15, fontWeight: '700', color: '#fff' },
 
     grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.md },
     statCard: {
@@ -60,6 +73,7 @@ function makeStyles(c: Colors) {
       alignItems: 'center', width: '31.5%', borderWidth: 1, borderColor: c.border,
     },
     statValue: { fontSize: 18, fontWeight: '800', color: c.textPrimary },
+    statTint: { color: '#000', paddingHorizontal: 10, borderRadius: 6, overflow: 'hidden' },
     statLabel: { fontSize: 11, color: c.textTertiary, marginTop: 2, textAlign: 'center' },
 
     sectionTitle: {
@@ -93,15 +107,13 @@ function makeStyles(c: Colors) {
     lapTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
     lapDate: { fontSize: 14, fontWeight: '700', color: c.textPrimary },
     badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
-    badgeText: { fontSize: 11, fontWeight: '700', color: '#fff' },
+    badgeText: { fontSize: 11, fontWeight: '700', color: '#000' }, // en blanco no se lee sobre amarillo
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
     chip: {
       flexDirection: 'row', alignItems: 'center', gap: 3,
       backgroundColor: c.bg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6,
     },
     chipText: { fontSize: 12, color: c.textSecondary },
-    waterChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-    waterChipText: { fontSize: 11, fontWeight: '700' },
     note: { fontSize: 13, color: c.textSecondary, marginTop: 8, fontStyle: 'italic' },
     empty: { textAlign: 'center', color: c.textTertiary, paddingVertical: 40 },
   });
@@ -116,30 +128,28 @@ export default function RiverDetailScreen() {
   const { name = '', country = '' } = useLocalSearchParams<{ name?: string; country?: string }>();
   const [sort, setSort] = useState<'date' | 'water'>('date');
 
-  // Si este río coincide con una estación DGA, mostramos su caudal actual.
-  const [flowMatch, setFlowMatch] = useState<StationCurrent | null>(null);
-  useEffect(() => {
-    let mounted = true;
-    if (country !== 'CL') return; // estaciones DGA: solo ríos de Chile
-    fetchStationsWithLatest()
-      .then((items) => { if (mounted) setFlowMatch(matchStationForRiver(items, name)); })
-      .catch(() => {});
-    return () => { mounted = false; };
-  }, [name, country]);
-
   const flag = countryByCode[country]?.flag ?? '🏞️';
 
   const entries = useMemo<Entry[]>(() => {
-    const target = name.trim().toLowerCase();
+    const target = riverKey(name, country);
     const list: Entry[] = [];
     for (const day of days) {
       for (const river of day.rivers) {
-        if (river.name.trim().toLowerCase() !== target || river.country !== country) continue;
-        river.laps.forEach((lap, i) => list.push({ id: `${day.id}-${i}`, date: day.date, lap }));
+        if (riverKey(river.name, river.country) !== target) continue;
+        for (const lap of river.laps) list.push({ id: `${day.id}-${list.length}`, date: day.date, lap });
       }
     }
     return list;
   }, [days, name, country]);
+
+  // La estación que elegiste la última vez en este río, y un punto tuyo para
+  // reconocer la más cercana si nunca elegiste.
+  const river = useMemo(() => {
+    const target = riverKey(name, country);
+    const station = days.flatMap((d) => d.rivers).find((r) => r.station && riverKey(r.name, r.country) === target)?.station;
+    return { name, country, station };
+  }, [days, name, country]);
+  const pin = useMemo(() => pinOf(entries.map((e) => e.lap)), [entries]);
 
   const stats = useMemo(() => {
     let km = 0, minutes = 0, totalStars = 0, rated = 0, hardest = 0;
@@ -163,24 +173,25 @@ export default function RiverDetailScreen() {
     };
   }, [entries]);
 
+  const amount = useMemo(() => waterAmount(entries.map((e) => e.lap)), [entries]);
   const highlights = useMemo(() => {
-    const withWater = entries.filter((e) => e.lap.waterLevel);
+    const withWater = entries.filter((e) => amount(e.lap) !== null);
     if (withWater.length === 0) return null;
-    const key = (e: Entry) => waterRank(e.lap.waterLevel) * 100000 + (e.lap.flow ?? 0);
+    const key = (e: Entry) => amount(e.lap) ?? 0;
     const most = withWater.reduce((a, b) => (key(b) > key(a) ? b : a));
     const least = withWater.reduce((a, b) => (key(b) < key(a) ? b : a));
     return { most, least };
-  }, [entries]);
+  }, [entries, amount]);
 
   const sorted = useMemo(() => {
     const copy = [...entries];
     if (sort === 'water') {
-      copy.sort((a, b) => (waterRank(b.lap.waterLevel) * 100000 + (b.lap.flow ?? 0)) - (waterRank(a.lap.waterLevel) * 100000 + (a.lap.flow ?? 0)));
+      copy.sort((a, b) => (amount(b.lap) ?? 0) - (amount(a.lap) ?? 0));
     } else {
       copy.sort((a, b) => b.date.localeCompare(a.date));
     }
     return copy;
-  }, [entries, sort]);
+  }, [entries, sort, amount]);
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -197,26 +208,34 @@ export default function RiverDetailScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <TouchableOpacity style={styles.logBtn} accessibilityRole="button" onPress={() => openLog(router, { river })}>
+          <Ionicons name="add-circle-outline" size={20} color="#fff" />
+          <Text style={styles.logText}>{t('riverDetail.log')}</Text>
+        </TouchableOpacity>
         {entries.length === 0 ? (
           <Text style={styles.empty}>{t('riverDetail.empty')}</Text>
         ) : (
           <>
-            {flowMatch?.latest && (
-              <FlowNowCard
-                match={flowMatch}
-                styles={styles}
-                colors={colors}
-                t={t}
-                onPress={() => router.push({ pathname: '/flow-station', params: { station: flowMatch.station.code } } as any)}
-              />
-            )}
+            <FlowNowCard
+              river={river}
+              near={pin}
+              styles={styles}
+              colors={colors}
+              t={t}
+              onOpen={(code) => router.push({ pathname: '/flow-station', params: { station: code } } as any)}
+              onSearch={() => {
+                flowsSignal.openFlows = true;
+                flowsSignal.query = name;
+                router.dismissTo('/(tabs)/rivers');
+              }}
+            />
 
             <View style={styles.grid}>
               <Stat value={`${stats.km}`} label={t('riverDetail.km')} styles={styles} />
               <Stat value={`${stats.laps}`} label={t('riverDetail.laps')} styles={styles} />
               <Stat value={formatTime(stats.minutes)} label={t('riverDetail.time')} styles={styles} />
               <Stat value={stats.hardestClass ?? '—'} label={t('riverDetail.hardestClass')} styles={styles}
-                valueColor={stats.hardestClass ? DIFFICULTY_COLOR[stats.hardestClass] : undefined} />
+                tint={stats.hardestClass ? DIFFICULTY_COLOR[stats.hardestClass] : undefined} />
               <Stat value={stats.avgRating > 0 ? `${stats.avgRating}★` : '—'} label={t('riverDetail.rating')} styles={styles} />
               <Stat value={`${stats.sections.length || '—'}`} label={t('riverDetail.sections')} styles={styles} />
             </View>
@@ -225,8 +244,8 @@ export default function RiverDetailScreen() {
               <>
                 <Text style={styles.sectionTitle}>{t('riverDetail.waterHighlights')}</Text>
                 <View style={styles.highlightRow}>
-                  <WaterHighlight label={t('riverDetail.mostWater')} entry={highlights.most} styles={styles} t={t} />
-                  <WaterHighlight label={t('riverDetail.leastWater')} entry={highlights.least} styles={styles} t={t} />
+                  <WaterHighlight label={t('riverDetail.mostWater')} entry={highlights.most} styles={styles} colors={colors} />
+                  <WaterHighlight label={t('riverDetail.leastWater')} entry={highlights.least} styles={styles} colors={colors} />
                 </View>
               </>
             )}
@@ -251,55 +270,82 @@ export default function RiverDetailScreen() {
   );
 }
 
-function FlowNowCard({ match, styles, colors, t, onPress }: {
-  match: StationCurrent;
+function FlowNowCard({ river, near, styles, colors, t, onOpen, onSearch }: {
+  river: Pick<River, 'name' | 'country' | 'station'>;
+  near?: LatLng;
   styles: ReturnType<typeof makeStyles>;
   colors: Colors;
   t: (k: any, o?: any) => string;
-  onPress: () => void;
+  onOpen: (code: string) => void;
+  onSearch: () => void;
 }) {
+  const { i18n } = useTranslation();
+  // undefined mientras se busca; null si el río no tiene una estación clara.
+  const [match, setMatch] = useState<StationCurrent | null | undefined>(undefined);
+  const request = useRef(0);
+  const reload = useCallback(() => {
+    const current = ++request.current;
+    currentForRiver(river, near)
+      .then(item => {
+        if (request.current === current) setMatch(item);
+      })
+      .catch(() => {});
+  }, [river, near]);
+  const now = useFlowClock(reload);
+  if (match === null && river.country !== 'CL' && stationsOfRiver(river.name, river.country).length > 1) {
+    return (
+      <PressableScale style={styles.flowNowCard} onPress={onSearch}>
+        <Ionicons name="search" size={18} color={colors.gaugeAccent} />
+        <Text style={[styles.flowNowValue, { flex: 1 }]}>{t('riverDetail.findStation')}</Text>
+        <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+      </PressableScale>
+    );
+  }
+  if (!match?.latest) return null;
   const { station, latest } = match;
-  if (!latest) return null;
-  const level = classifyFlow(station, latest.flow);
-  const levelColor = level ? WATER_LEVEL_COLOR[level] : colors.primary;
+  const stale = isFlowStale(latest.ts, now);
+  const level = stale || latest.isSample ? null : classifyFlow(station, latest.flow);
+  const levelColor = stale ? colors.textSecondary : level ? WATER_LEVEL_COLOR[level] : colors.gaugeAccent;
   return (
-    <PressableScale style={styles.flowNowCard} onPress={onPress}>
+    <PressableScale style={styles.flowNowCard} onPress={() => onOpen(station.code)}>
       <View style={[styles.flowNowIcon, { backgroundColor: `${levelColor}22` }]}>
         <Ionicons name="water" size={18} color={levelColor} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={styles.flowNowLabel}>{t('flows.riverNow')}</Text>
+        <Text style={styles.flowNowLabel}>{t(latest.isSample ? 'flows.sampleReading' : stale ? 'flows.lastReading' : 'flows.riverNow')}</Text>
         <Text style={styles.flowNowValue}>
-          {Math.round(latest.flow)} m³/s
-          {level ? <Text style={{ color: levelColor }}>  ·  {t(WATER_LEVEL_I18N[level])}</Text> : null}
+          {formatFlowValue(latest.flow, i18n.language)} m³/s
+          {level ? `  ·  ${t(WATER_LEVEL_I18N[level])}` : null}
         </Text>
-        <Text style={styles.flowNowUpdated}>{timeAgoLabel(t, latest.ts)}</Text>
+        <Text style={[styles.flowNowUpdated, stale && { color: colors.textSecondary }]}>{flowReadingLabel(t, latest.ts, now)}</Text>
       </View>
       <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
     </PressableScale>
   );
 }
 
-function Stat({ value, label, styles, valueColor }: { value: string; label: string; styles: ReturnType<typeof makeStyles>; valueColor?: string }) {
+function Stat({ value, label, styles, tint }: { value: string; label: string; styles: ReturnType<typeof makeStyles>; tint?: string }) {
   return (
     <View style={styles.statCard}>
-      <Text style={[styles.statValue, valueColor ? { color: valueColor } : null]}>{value}</Text>
+      <Text style={[styles.statValue, tint ? [styles.statTint, { backgroundColor: tint }] : null]}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
     </View>
   );
 }
 
-function WaterHighlight({ label, entry, styles, t }: { label: string; entry: Entry; styles: ReturnType<typeof makeStyles>; t: (k: any, o?: any) => string }) {
-  const level = entry.lap.waterLevel as WaterLevel;
-  const color = WATER_LEVEL_COLOR[level];
+function WaterHighlight({ label, entry, styles, colors }: { label: string; entry: Entry; styles: ReturnType<typeof makeStyles>; colors: Colors }) {
+  const { t, i18n } = useTranslation();
+  const { waterLevel: level, flow } = entry.lap;
+  const color = level ? WATER_LEVEL_COLOR[level] : colors.primary;
+  const amount = flow ? `${formatFlowValue(flow, i18n.language)} m³/s` : '';
   return (
     <View style={styles.highlightCard}>
       <Text style={styles.highlightLabel}>{label}</Text>
       <View style={styles.highlightValueRow}>
         <Ionicons name="water" size={16} color={color} />
-        <Text style={[styles.highlightValue, { color }]}>{t(WATER_LEVEL_I18N[level])}</Text>
+        <Text style={styles.highlightValue}>{level ? t(WATER_LEVEL_I18N[level] as any) : amount}</Text>
       </View>
-      <Text style={styles.highlightDate}>{formatDisplayDate(entry.date)}{entry.lap.flow ? ` · ${entry.lap.flow} m³/s` : ''}</Text>
+      <Text style={styles.highlightDate}>{[formatDisplayDate(entry.date), level && amount].filter(Boolean).join(' · ')}</Text>
     </View>
   );
 }
@@ -307,6 +353,7 @@ function WaterHighlight({ label, entry, styles, t }: { label: string; entry: Ent
 function LapEntry({ entry, styles, colors, t }: { entry: Entry; styles: ReturnType<typeof makeStyles>; colors: Colors; t: (k: any, o?: any) => string }) {
   const { date, lap } = entry;
   const diff = lap.difficulty ?? 'III';
+  const minutes = lap.hours * 60 + lap.minutes;
   return (
     <View style={styles.lapCard}>
       <View style={styles.lapTop}>
@@ -316,16 +363,10 @@ function LapEntry({ entry, styles, colors, t }: { entry: Entry; styles: ReturnTy
         </View>
       </View>
       <View style={styles.chipRow}>
-        {lap.waterLevel && (
-          <View style={[styles.waterChip, { backgroundColor: `${WATER_LEVEL_COLOR[lap.waterLevel]}22` }]}>
-            <Text style={[styles.waterChipText, { color: WATER_LEVEL_COLOR[lap.waterLevel] }]}>
-              💧 {t(WATER_LEVEL_I18N[lap.waterLevel])}{lap.flow ? ` · ${lap.flow} m³/s` : ''}
-            </Text>
-          </View>
-        )}
+        <WaterChip lap={lap} />
         {lap.section ? <View style={styles.chip}><Text style={styles.chipText}>{lap.section.replace(/-/g, ' · ')}</Text></View> : null}
-        <View style={styles.chip}><Ionicons name="speedometer-outline" size={12} color={colors.textSecondary} /><Text style={styles.chipText}>{lap.km} km</Text></View>
-        <View style={styles.chip}><Ionicons name="time-outline" size={12} color={colors.textSecondary} /><Text style={styles.chipText}>{formatTime(lap.hours * 60 + lap.minutes)}</Text></View>
+        {lap.km > 0 && <View style={styles.chip}><Ionicons name="speedometer-outline" size={12} color={colors.textSecondary} /><Text style={styles.chipText}>{lap.km} km</Text></View>}
+        {minutes > 0 && <View style={styles.chip}><Ionicons name="time-outline" size={12} color={colors.textSecondary} /><Text style={styles.chipText}>{formatTime(minutes)}</Text></View>}
         {lap.stars > 0 && <StarsDisplay value={lap.stars} />}
       </View>
       {lap.note ? <Text style={styles.note}>{lap.note}</Text> : null}

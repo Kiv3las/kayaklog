@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import Animated, { ZoomIn } from 'react-native-reanimated';
 import { addDays, format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 import { isoFromDate, todayISO } from '../lib/dates';
@@ -48,9 +49,14 @@ export default function WeekCalendar({ monday, activeDates, flame = true }: Prop
 
         return (
           <View key={i} style={styles.col}>
-            <View style={bubbleStyle as any}>
+            {/* La clave cambia al registrar ese día, y así vuelve a saltar. */}
+            <Animated.View
+              key={isActive ? 'paddled' : 'idle'}
+              entering={isActive ? ZoomIn.delay(150 + i * 60).springify().damping(12).stiffness(180).mass(1) : undefined}
+              style={bubbleStyle as any}
+            >
               <Text style={numStyle as any}>{format(date, 'd')}</Text>
-            </View>
+            </Animated.View>
             <Text style={[styles.labelBase, flame ? styles.labelFlame : neutral.label]}>{label}</Text>
           </View>
         );

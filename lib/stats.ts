@@ -1,7 +1,5 @@
 import { Day, Lap, River } from './types';
-import { isoFromDate, mondayOf, addDaysToISO, monthName } from './dates';
-import { addDays, addWeeks, addMonths, addYears, startOfWeek, startOfMonth, startOfYear, endOfMonth, endOfYear } from 'date-fns';
-import i18n from './i18n';
+import { cleanRiverName, preferredName, riverKey } from './riverNames';
 
 export interface PeriodStats {
   km: number;
@@ -17,6 +15,9 @@ function lapMinutes(lap: Lap): number {
   return lap.hours * 60 + lap.minutes;
 }
 
+// Los días remados son fechas: anotar dos veces la misma no suma otro.
+export const paddledDays = (days: Day[]): number => new Set(days.map((d) => d.date)).size;
+
 function computeStats(days: Day[]): PeriodStats {
   let km = 0;
   let timeMinutes = 0;
@@ -28,7 +29,7 @@ function computeStats(days: Day[]): PeriodStats {
 
   for (const day of days) {
     for (const river of day.rivers) {
-      riverSet.add(river.name);
+      riverSet.add(riverKey(river.name, river.country));
       countrySet.add(river.country);
       for (const lap of river.laps) {
         km += lap.km;
@@ -46,80 +47,11 @@ function computeStats(days: Day[]): PeriodStats {
     km: Math.round(km * 10) / 10,
     timeMinutes,
     laps,
-    days: days.length,
+    days: paddledDays(days),
     rivers: riverSet.size,
     countries: countrySet.size,
     avgRating: ratedLaps > 0 ? Math.round((totalStars / ratedLaps) * 10) / 10 : 0,
   };
-}
-
-export interface BarDataItem {
-  label: string;
-  value: number;
-}
-
-export function weekBarData(days: Day[], monday: Date): BarDataItem[] {
-  const labels = i18n.t('days.short', { returnObjects: true }) as string[];
-  return labels.map((label, i) => {
-    const iso = isoFromDate(addDays(monday, i));
-    const dayData = days.filter((d) => d.date === iso);
-    let km = 0;
-    for (const day of dayData) {
-      for (const river of day.rivers) {
-        for (const lap of river.laps) km += lap.km;
-      }
-    }
-    return { label, value: Math.round(km * 10) / 10 };
-  });
-}
-
-export function monthBarData(days: Day[], year: number, month: number): BarDataItem[] {
-  const monthStart = new Date(year, month - 1, 1, 12);
-  const monthEnd = endOfMonth(monthStart);
-  const monthStartISO = isoFromDate(monthStart);
-  const monthEndISO = isoFromDate(monthEnd);
-  const result: BarDataItem[] = [];
-  let weekStart = startOfWeek(monthStart, { weekStartsOn: 1 });
-  let weekNum = 1;
-
-  // Iterate every Monday until we pass the end of the month. Clamp each
-  // week's date range to the actual month boundaries so days from adjacent
-  // months don't bleed into S1 or the last week.
-  while (weekStart <= monthEnd) {
-    const weekEnd = addDays(weekStart, 6);
-    const startISO = isoFromDate(weekStart);
-    const endISO = isoFromDate(weekEnd);
-    const effectiveStart = startISO < monthStartISO ? monthStartISO : startISO;
-    const effectiveEnd = endISO > monthEndISO ? monthEndISO : endISO;
-    let km = 0;
-    for (const day of days) {
-      if (day.date < effectiveStart || day.date > effectiveEnd) continue;
-      for (const river of day.rivers) {
-        for (const lap of river.laps) km += lap.km;
-      }
-    }
-    result.push({ label: `S${weekNum}`, value: Math.round(km * 10) / 10 });
-    weekStart = addDays(weekStart, 7);
-    weekNum++;
-  }
-  return result;
-}
-
-export function yearBarData(days: Day[], year: number, upToMonth = 12): BarDataItem[] {
-  const buckets = Array.from({ length: upToMonth }, (_, i) => {
-    const prefix = `${year}-${String(i + 1).padStart(2, '0')}`;
-    let km = 0;
-    for (const day of days) {
-      if (!day.date.startsWith(prefix)) continue;
-      for (const river of day.rivers) {
-        for (const lap of river.laps) km += lap.km;
-      }
-    }
-    return { month: i + 1, km: Math.round(km * 10) / 10 };
-  });
-  const firstWithData = buckets.findIndex((b) => b.km > 0);
-  const visible = firstWithData === -1 ? buckets : buckets.slice(firstWithData);
-  return visible.map((b) => ({ label: monthName(b.month), value: b.km }));
 }
 
 export function statsForDays(days: Day[]): PeriodStats {
@@ -147,7 +79,7 @@ export interface RiverStat {
 
 export function aggregateRivers(days: Day[]): RiverStat[] {
   interface Accum {
-    name: string;
+    spellings: Map<string, number>;
     country: string;
     difficulty: string;
     sections: Set<string>;
@@ -161,11 +93,11 @@ export function aggregateRivers(days: Day[]): RiverStat[] {
 
   for (const day of days) {
     for (const river of day.rivers) {
-      const key = `${river.name}||${river.country}`;
+      const key = riverKey(river.name, river.country);
       let acc = map.get(key);
       if (!acc) {
         acc = {
-          name: river.name,
+          spellings: new Map(),
           country: river.country,
           difficulty: river.laps[0]?.difficulty ?? 'III',
           sections: new Set<string>(),
@@ -174,6 +106,8 @@ export function aggregateRivers(days: Day[]): RiverStat[] {
         };
         map.set(key, acc);
       }
+      const name = cleanRiverName(river.name);
+      acc.spellings.set(name, (acc.spellings.get(name) ?? 0) + 1);
       for (const lap of river.laps) {
         acc.km += lap.km;
         acc.timeMinutes += lap.hours * 60 + lap.minutes;
@@ -188,7 +122,7 @@ export function aggregateRivers(days: Day[]): RiverStat[] {
 
   return Array.from(map.values())
     .map((a) => ({
-      name: a.name,
+      name: preferredName(a.spellings),
       country: a.country,
       difficulty: a.difficulty,
       sections: Array.from(a.sections),

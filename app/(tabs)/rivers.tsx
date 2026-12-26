@@ -1,6 +1,6 @@
 import React, { useRef, useMemo, useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, SectionList, TouchableOpacity, SafeAreaView,
+  View, Text, StyleSheet, SectionList, TouchableOpacity,
 } from 'react-native';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -18,6 +18,8 @@ import StarsDisplay from '../../components/StarsDisplay';
 import FilterSheet from '../../components/FilterSheet';
 import GearButton from '../../components/GearButton';
 import FlowsBoard from '../../components/FlowsBoard';
+import PressableScale from '../../components/PressableScale';
+import Segmented from '../../components/Segmented';
 import { flowsSignal } from '../../lib/flowsSignal';
 
 interface CountrySection {
@@ -46,10 +48,10 @@ function buildSections(rivers: RiverStat[]): CountrySection[] {
         flag: country?.flag ?? '🏳️',
         totalKm: Math.round(totalKm * 10) / 10,
         totalRivers: list.length,
-        data: list.sort((a, b) => b.km - a.km),
+        data: list.sort((a, b) => b.km - a.km || b.laps - a.laps),
       };
     })
-    .sort((a, b) => b.totalKm - a.totalKm);
+    .sort((a, b) => b.totalKm - a.totalKm || b.totalRivers - a.totalRivers);
 }
 
 function makeStyles(c: Colors) {
@@ -63,19 +65,8 @@ function makeStyles(c: Colors) {
       paddingTop: spacing.md,
       paddingBottom: spacing.sm,
     },
-    title: { fontSize: 22, fontWeight: '800', color: c.textPrimary },
-    segmented: {
-      flexDirection: 'row',
-      backgroundColor: c.border,
-      borderRadius: radius.sm,
-      padding: 2,
-      marginHorizontal: spacing.md,
-      marginBottom: spacing.sm,
-    },
-    segment: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 6 },
-    segmentActive: { backgroundColor: c.cardBg },
-    segmentText: { fontSize: 14, color: c.textTertiary, fontWeight: '600' },
-    segmentTextActive: { color: c.primary },
+    title: { flex: 1, fontSize: 28, fontWeight: '700', letterSpacing: -0.7, color: c.textPrimary },
+    segmented: { marginHorizontal: spacing.md, marginBottom: spacing.sm },
     filterBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -151,14 +142,18 @@ export default function RiversScreen() {
   const sheetRef = useRef<BottomSheet>(null);
   const [filter, setFilter] = useState<FilterType>({ kind: 'all' });
   const [tab, setTab] = useState<'mine' | 'flows'>('mine');
+  const [board, setBoard] = useState({ id: 0, query: '' });
 
   // "Ver todos" del carrusel del home levanta esta señal para aterrizar
-  // directo en el segmento Caudales.
+  // directo en el segmento Caudales; la página de un río, además, lo busca.
   useFocusEffect(
     useCallback(() => {
       if (flowsSignal.openFlows) {
+        const { query } = flowsSignal;
         flowsSignal.openFlows = false;
+        flowsSignal.query = '';
         setTab('flows');
+        if (query) setBoard((b) => ({ id: b.id + 1, query }));
       }
     }, []),
   );
@@ -168,24 +163,22 @@ export default function RiversScreen() {
   const sections = useMemo(() => buildSections(rivers), [rivers]);
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.safe}>
       <View style={styles.header}>
-        <Text style={styles.title}>{tab === 'mine' ? t('rivers.title') : t('flows.title')}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{tab === 'mine' ? t('rivers.title') : t('flows.title')}</Text>
         <GearButton />
       </View>
 
-      <View style={styles.segmented}>
-        {(['mine', 'flows'] as const).map((s) => (
-          <TouchableOpacity key={s} style={[styles.segment, tab === s && styles.segmentActive]} onPress={() => setTab(s)}>
-            <Text style={[styles.segmentText, tab === s && styles.segmentTextActive]}>
-              {s === 'mine' ? t('flows.segMine') : t('flows.segFlows')}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <Segmented
+        options={[{ value: 'mine', label: t('flows.segMine') }, { value: 'flows', label: t('flows.segFlows') }]}
+        value={tab}
+        onChange={setTab}
+        tint={colors.gaugeAccent}
+        style={styles.segmented}
+      />
 
       {tab === 'flows' ? (
-        <FlowsBoard />
+        <FlowsBoard key={board.id} initialQuery={board.query} />
       ) : (
         <>
           <TouchableOpacity style={styles.filterBtn} onPress={() => sheetRef.current?.expand()}>
@@ -220,7 +213,7 @@ export default function RiversScreen() {
           <FilterSheet days={days} filter={filter} onSelect={setFilter} sheetRef={sheetRef} />
         </>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -232,7 +225,7 @@ function RiversSectionHeader({ section, styles }: { section: CountrySection; sty
       <View style={styles.countryInfo}>
         <Text style={styles.countryName}>{section.title}</Text>
         <Text style={styles.countryMeta}>
-          {t('rivers.count', { count: section.totalRivers })} · {section.totalKm} {t('rivers.km')}
+          {t('rivers.count', { count: section.totalRivers })}{section.totalKm > 0 && ` · ${section.totalKm} ${t('rivers.km')}`}
         </Text>
       </View>
     </View>
@@ -242,7 +235,7 @@ function RiversSectionHeader({ section, styles }: { section: CountrySection; sty
 function RiverRow({ river, styles, colors, onPress }: { river: RiverStat; styles: ReturnType<typeof makeStyles>; colors: Colors; onPress: () => void }) {
   const { t } = useTranslation();
   return (
-    <TouchableOpacity style={styles.riverCard} onPress={onPress} activeOpacity={0.7}>
+    <PressableScale style={styles.riverCard} onPress={onPress}>
       <View style={styles.riverTop}>
         <Text style={styles.riverName}>{river.name}</Text>
         <View style={styles.diffBadge}>
@@ -261,11 +254,11 @@ function RiverRow({ river, styles, colors, onPress }: { river: RiverStat; styles
       )}
       {river.avgRating > 0 && <View style={{ marginBottom: 6 }}><StarsDisplay value={Math.round(river.avgRating)} /></View>}
       <View style={styles.riverStats}>
-        <StatPill icon="speedometer-outline" label={`${river.km} km`} styles={styles} colors={colors} />
+        {river.km > 0 && <StatPill icon="speedometer-outline" label={`${river.km} km`} styles={styles} colors={colors} />}
         <StatPill icon="repeat-outline" label={`${river.laps} lap${river.laps !== 1 ? 's' : ''}`} styles={styles} colors={colors} />
-        <StatPill icon="time-outline" label={formatTime(river.timeMinutes)} styles={styles} colors={colors} />
+        {river.timeMinutes > 0 && <StatPill icon="time-outline" label={formatTime(river.timeMinutes)} styles={styles} colors={colors} />}
       </View>
-    </TouchableOpacity>
+    </PressableScale>
   );
 }
 

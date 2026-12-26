@@ -12,6 +12,7 @@ import { useTheme } from '../lib/themeContext';
 import type { Colors } from '../constants/theme';
 import { spacing, radius } from '../constants/theme';
 import { sectionParts } from '../lib/sections';
+import { useToday } from '../lib/useToday';
 
 const DIFFICULTY_COLOR: Record<string, string> = {
   'I': '#30d158', 'II': '#34c759', 'III': '#ffd60a',
@@ -157,7 +158,7 @@ export default function MapScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { days } = useApp();
   const router = useRouter();
-  const currentYear = new Date().getFullYear();
+  const currentYear = Number(useToday().slice(0, 4));
   const [filter, setFilter] = useState<'year' | 'all'>('year');
   const [satellite, setSatellite] = useState(false);
 

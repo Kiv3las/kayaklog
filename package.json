@@ -9,23 +9,25 @@
     "@react-native-community/datetimepicker": "9.1.0",
     "@supabase/supabase-js": "^2.106.2",
     "date-fns": "^4.3.0",
-    "expo": "~56.0.8",
-    "expo-asset": "~56.0.15",
-    "expo-clipboard": "~56.0.3",
-    "expo-constants": "~56.0.16",
-    "expo-font": "~56.0.5",
+    "decode-uri-component": "file:vendor/decode-uri-component-cjs",
+    "expo": "~56.0.24",
+    "expo-asset": "~56.0.25",
+    "expo-clipboard": "~56.0.4",
+    "expo-constants": "~56.0.27",
+    "expo-crypto": "~56.0.5",
+    "expo-font": "~56.0.7",
     "expo-linear-gradient": "~56.0.4",
-    "expo-linking": "~56.0.13",
+    "expo-linking": "~56.0.19",
     "expo-localization": "~56.0.6",
-    "expo-location": "~56.0.15",
-    "expo-notifications": "~56.0.15",
-    "expo-router": "~56.2.8",
+    "expo-location": "~56.0.26",
+    "expo-notifications": "~56.0.26",
+    "expo-router": "~56.2.22",
     "expo-secure-store": "~56.0.4",
-    "expo-sharing": "~56.0.15",
-    "expo-splash-screen": "~56.0.10",
+    "expo-sharing": "~56.0.27",
+    "expo-splash-screen": "~56.0.16",
     "expo-status-bar": "~56.0.4",
-    "expo-web-browser": "~56.0.5",
-    "i18next": "^26.3.0",
+    "expo-web-browser": "~56.0.6",
+    "i18next": "^26.7.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-i18next": "^17.0.8",
@@ -36,7 +38,7 @@
     "react-native-maps": "1.27.2",
     "react-native-reanimated": "4.3.1",
     "react-native-safe-area-context": "~5.7.0",
-    "react-native-screens": "4.25.2",
+    "react-native-screens": "~4.26.0",
     "react-native-svg": "15.15.4",
     "react-native-view-shot": "5.1.0",
     "react-native-web": "^0.21.0",
@@ -47,13 +49,32 @@
     "typescript": "~6.0.3"
   },
   "overrides": {
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "@expo/cli": {
+      "zod": "4.6.7"
+    },
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "11.0.27"
+    },
+    "glob@13": "14.0.6",
+    "query-string@7": {
+      "decode-uri-component": "$decode-uri-component"
+    }
   },
   "scripts": {
+    "test": "node --test tests/*.test.*",
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web"
+  },
+  "reanimated": {
+    "staticFeatureFlags": {
+      "FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS": false
+    }
   },
   "private": true
 }

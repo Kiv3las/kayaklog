@@ -5,6 +5,12 @@ export function todayISO(): string {
   return format(new Date(), 'yyyy-MM-dd');
 }
 
+// Lo que queda de hoy, en milisegundos.
+export function untilMidnight(): number {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
+}
+
 export function mondayOf(date: Date): Date {
   return startOfWeek(date, { weekStartsOn: 1 });
 }
@@ -31,10 +37,12 @@ function shortMonth(idx: number): string {
   return (i18n.t('months.short', { returnObjects: true }) as string[])[idx] ?? '';
 }
 
+export function formatDayMonth(iso: string): string {
+  return `${iso.slice(8)} ${shortMonth(Number(iso.slice(5, 7)) - 1)}`;
+}
+
 export function formatDisplayDate(iso: string): string {
-  const d = parseDateISO(iso);
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${day} ${shortMonth(d.getMonth())} ${d.getFullYear()}`;
+  return `${formatDayMonth(iso)} ${iso.slice(0, 4)}`;
 }
 
 export function formatMonthYear(year: number, month: number): string {

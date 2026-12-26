@@ -2,12 +2,14 @@
 
 A personal mobile app to log kayak outings, track daily streaks, and analyze river stats.
 
-Built with **Expo SDK 54** · **React Native** · **TypeScript**
+Built with **Expo SDK 56** · **React Native** · **TypeScript**
 
 ---
 
 ## Features
 
+- **Days paddled** — monthly counts, yearly goals and season comparisons
+- **River flows** — current and historical readings, forecasts and opt-in level alerts
 - **Daily streak tracker** — flame widget with pulse animation, confetti celebration at 5+ day streaks
 - **Trip logging** — per-river entries with laps, km, time, difficulty (I–VI), star rating, and notes
 - **River autocomplete** — suggests past rivers as you type, auto-fills country and difficulty
@@ -20,10 +22,10 @@ Built with **Expo SDK 54** · **React Native** · **TypeScript**
 
 | Layer | Tech |
 |---|---|
-| Framework | Expo SDK 54, Expo Router (file-based) |
+| Framework | Expo SDK 56, Expo Router (file-based) |
 | Language | TypeScript (strict) |
 | State | React Context (`useApp()`) |
-| Storage | AsyncStorage (`kayak_days_v4` / `kayak_settings_v1`) |
+| Storage | Supabase with per-account offline copies in AsyncStorage and sessions in SecureStore |
 | Charts | react-native-gifted-charts |
 | Animations | react-native-reanimated 4, react-native-confetti-cannon |
 | Bottom sheets | @gorhom/bottom-sheet v5 |
@@ -66,13 +68,15 @@ components/
 
 ```bash
 # Install dependencies
-npm install
+npm ci --ignore-scripts
+npm test
+npx tsc --noEmit
 
-# Start Expo dev server (requires Expo Go SDK 54 on your device)
-npx expo start
+# Set the two public development variables described below, then run on iOS
+npx expo run:ios
 ```
 
-Scan the QR code with **Expo Go** (SDK 54).
+Use a signed development build or TestFlight on a phone to verify remote notifications.
 
 ## Environments
 
@@ -84,7 +88,10 @@ can never touch real user data:
 | Local development | `kayaklog-dev` (`zphpeymhykhegeipenah`) | `.env` (gitignored) |
 | Production (App Store) | `kayaklog` (`cqgglagfitznuwnpspma`) | EAS env vars, `production` environment |
 
-Rules of thumb:
+Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` for the development project in `.env`.
+Keep service credentials and provider keys on the server. Configure the scheduled jobs
+with [scheduled_jobs.sql](supabase/scheduled_jobs.sql) and the alert tables with
+[flow_alerts.sql](supabase/flow_alerts.sql). Test both on the development project first.
 
 - `.env` must always point at **kayaklog-dev**. Never paste production keys there.
 - Production env vars live in EAS (`npx eas-cli env:list --environment production`);

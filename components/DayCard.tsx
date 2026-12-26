@@ -8,11 +8,12 @@ import { Day } from '../lib/types';
 import { formatDisplayDate } from '../lib/dates';
 import { countryByCode } from '../lib/countries';
 import StarsDisplay from './StarsDisplay';
+import WaterChip from './WaterChip';
 
 interface Props {
   day: Day;
   onEdit: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }
 
 function avgStars(day: Day): number {
@@ -86,9 +87,7 @@ function makeStyles(c: Colors) {
       flexWrap: 'wrap',
       gap: 6,
     },
-    lapStats: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     lapStat: { fontSize: 13, color: c.textSecondary },
-    lapDot: { color: c.textTertiary },
     lapNote: { fontSize: 12, color: c.textTertiary, fontStyle: 'italic', flex: 1, marginTop: 2 },
   });
 }
@@ -110,9 +109,11 @@ export default function DayCard({ day, onEdit, onDelete }: Props) {
           <TouchableOpacity onPress={onEdit} style={styles.iconBtn} accessibilityLabel={t('dayCard.editDay')}>
             <Ionicons name="pencil" size={18} color={colors.primary} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={onDelete} style={styles.iconBtn} accessibilityLabel={t('dayCard.deleteDay')}>
-            <Ionicons name="trash-outline" size={18} color={colors.danger} />
-          </TouchableOpacity>
+          {onDelete && (
+            <TouchableOpacity onPress={onDelete} style={styles.iconBtn} accessibilityLabel={t('dayCard.deleteDay')}>
+              <Ionicons name="trash-outline" size={18} color={colors.danger} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -142,13 +143,14 @@ export default function DayCard({ day, onEdit, onDelete }: Props) {
                   <View style={styles.diffBadge}>
                     <Text style={styles.diffText}>{t('dayCard.class', { level: lap.difficulty ?? 'III' })}</Text>
                   </View>
+                  <WaterChip lap={lap} />
                 </View>
                 <View style={styles.lapRow}>
-                  <View style={styles.lapStats}>
-                    <Text style={styles.lapStat}>{lap.km} km</Text>
-                    <Text style={styles.lapDot}>·</Text>
-                    <Text style={styles.lapStat}>{formatTime(lap.hours, lap.minutes)}</Text>
-                  </View>
+                  {(lap.km > 0 || lap.hours + lap.minutes > 0) && (
+                    <Text style={styles.lapStat}>
+                      {[lap.km > 0 && `${lap.km} km`, lap.hours + lap.minutes > 0 && formatTime(lap.hours, lap.minutes)].filter(Boolean).join(' · ')}
+                    </Text>
+                  )}
                   {lap.stars > 0 && <StarsDisplay value={lap.stars} size={11} />}
                 </View>
                 {lap.note ? <Text style={styles.lapNote} numberOfLines={1}>{lap.note}</Text> : null}

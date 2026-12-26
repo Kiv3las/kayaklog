@@ -2,9 +2,11 @@
 -- Réplica exacta de producción (2026-07-05). Permite reconstruir un entorno
 -- (p. ej. kayaklog-dev) desde cero:
 --   1. Este archivo (tablas base)
---   2. supabase/river_flows.sql (caudales; reemplazar <PROJECT_REF>/<ANON_KEY>)
---   3. supabase functions deploy delete-account && supabase functions deploy collect-flows && supabase functions deploy collect-forecasts
---   4. supabase config push --project-ref <ref> (auth: site_url + redirects)
+--   2. supabase/river_flows.sql (caudales)
+--   3. supabase functions deploy delete-account
+--   4. supabase/flow_alerts.sql y supabase/scheduled_jobs.sql, luego desplegar collect-flows, collect-forecasts y flow-alerts
+--   5. Caudales de Noruega: docs/caudales-noruega.md
+--   6. supabase config push --project-ref <ref> (auth: site_url + redirects)
 
 create extension if not exists "uuid-ossp";
 create extension if not exists pgcrypto;

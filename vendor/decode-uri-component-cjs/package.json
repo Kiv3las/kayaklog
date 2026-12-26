@@ -1,0 +1,9 @@
+{
+  "name": "@kayaklog/decode-uri-component-cjs",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.cjs",
+  "dependencies": {
+    "decode-uri-component-esm": "npm:decode-uri-component@0.5.1"
+  }
+}

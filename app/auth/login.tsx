@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../lib/themeContext';
 import type { Colors } from '../../constants/theme';
 import { supabase } from '../../lib/supabase';
+import { requestRecovery } from '../../lib/recovery';
 import { spacing, radius } from '../../constants/theme';
 import KayakLogo from '../../components/KayakLogo';
 
@@ -92,11 +93,12 @@ export default function LoginScreen() {
     setMessage('');
     setLoading(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(trimmed, {
-        redirectTo: 'kayaklog://auth/reset',
-      });
-      if (error) { setIsError(true); setMessage(error.message); }
+      const sent = await requestRecovery(trimmed);
+      if (!sent) { setIsError(true); setMessage(t('settings.tryAgainLater')); }
       else { setIsError(false); setMessage(t('auth.resetSent')); }
+    } catch {
+      setIsError(true);
+      setMessage(t('auth.timeoutError'));
     } finally { setLoading(false); }
   }
 

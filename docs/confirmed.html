@@ -6,6 +6,7 @@
   <title>KayakLog — Cuenta confirmada</title>
   <meta name="description" content="Tu cuenta de KayakLog fue confirmada.">
   <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
   <style>
     :root {
       --primary: #0a5dd1;
@@ -101,7 +102,13 @@
     (function () {
       var params = new URLSearchParams(window.location.search);
       var hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      var errDesc = params.get('error_description') || hash.get('error_description');
+      var errDesc = params.get('error_description') || hash.get('error_description') ||
+        params.get('error') || hash.get('error');
+      // Esta página no inicia sesión. Quitar los tokens del historial antes
+      // de ofrecer la apertura de la app o de copiar la dirección.
+      if (window.location.search || window.location.hash) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
       if (errDesc) {
         document.querySelector('h1').textContent = 'El enlace ya no es válido';
         document.querySelector('.logo').textContent = '⚠️';
