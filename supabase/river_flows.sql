@@ -79,12 +79,15 @@ insert into public.flow_stations
 -- ── RPC del tablero: todo en una llamada compacta ────────────────────────────
 -- La app llama flow_board() en vez de dos consultas en serie: estaciones
 -- activas + serie de 26 h por estación como [epoch, caudal]. ~15 KB total.
+-- Si no hay datos recientes, conserva solo la última lectura con su fecha
+-- original: la app muestra su antigüedad y no inventa una tendencia diaria.
 -- (Aplicada en PROD el 2026-07-07.)
 
 create or replace function public.flow_board()
 returns jsonb
 language sql
 stable
+security invoker
 as $$
   select coalesce(jsonb_agg(jsonb_build_object(
     'code', s.code,
@@ -110,15 +113,27 @@ as $$
       from public.flow_readings
       where station_code = s.code
         and ts >= now() - interval '26 hours'
+      union all
+      -- Dos búsquedas por el índice (station_code, ts), sin recorrer todo
+      -- el historial. Las ventanas no se solapan, ni siquiera en el límite.
+      select ts, flow, is_sample
+      from (
+        select ts, flow, is_sample
+        from public.flow_readings
+        where station_code = s.code
+        order by ts desc
+        limit 1
+      ) last_known
+      where ts < now() - interval '26 hours'
     ) x
   ) r on true
   where s.active
 $$;
 
 -- ── Colector real: edge function collect-flows + cron horario ────────────────
--- La función supabase/functions/collect-flows/index.ts recolecta el caudal
--- actual desde HIDROlínea DGA (servicio público oficial, sin login/captcha)
--- y lo upsertea en flow_readings. Desplegarla ANTES de programar el cron:
+-- collect-flows consulta las API públicas de Caudal App y Chile Water Levels,
+-- y guarda el caudal DGA con la hora de observación de cada estación.
+-- Desplegar la función ANTES de programar el cron:
 --   supabase functions deploy collect-flows
 --
 -- IMPORTANTE al aplicar en producción: reemplazar <PROJECT_REF> y <ANON_KEY>
@@ -219,7 +234,8 @@ create policy flow_forecasts_read on public.flow_forecasts
   for select to authenticated using (true);
 
 -- ── RPC del detalle: todo lo de una estación en una llamada ─────────────────
--- hourly: últimos 7 días [epoch, caudal]; daily: promedio/mín/máx por fecha de
+-- hourly: últimos 7 días [epoch, caudal], o solo la última lectura si es
+-- anterior (con su fecha original); daily: promedio/mín/máx por fecha de
 -- Chile, hasta 400 días [fecha, prom, mín, máx] (gráfico de 30 días y caudal
 -- de los días que remaste); forecast: hoy en adelante [fecha, caudal, lluvia,
 -- t. máx]. NULL si la estación no existe o RLS no la deja ver.
@@ -228,6 +244,7 @@ create or replace function public.flow_station_detail(p_code text)
 returns jsonb
 language sql
 stable
+security invoker
 as $$
   with today as (select (now() at time zone 'America/Santiago')::date as d)
   select jsonb_build_object(
@@ -243,8 +260,21 @@ as $$
     'has_flow_forecast', s.glofas_lat is not null,
     'hourly', coalesce((
       select jsonb_agg(jsonb_build_array(extract(epoch from r.ts)::bigint, r.flow) order by r.ts)
-      from public.flow_readings r
-      where r.station_code = s.code and r.ts >= now() - interval '7 days'
+      from (
+        select ts, flow
+        from public.flow_readings
+        where station_code = s.code and ts >= now() - interval '7 days'
+        union all
+        select ts, flow
+        from (
+          select ts, flow
+          from public.flow_readings
+          where station_code = s.code
+          order by ts desc
+          limit 1
+        ) last_known
+        where ts < now() - interval '7 days'
+      ) r
     ), '[]'::jsonb),
     'daily', coalesce((
       select jsonb_agg(jsonb_build_array(d.day, round(d.avg, 2), d.min, d.max) order by d.day)
